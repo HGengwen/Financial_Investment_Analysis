@@ -207,7 +207,7 @@ disable-model-invocation: true
 
 #### PDF 文档内容提取（技术类文章）
 
-论文解读类文章必须从 PDF 提取高清原图（≥500KB）。文字与表格提取**首选** `tools/common/pdf_extract.py`（基于 pdf-inspector 库，支持自动乱码检测 + OCR 回退），返回失败时才回退 Poppler；**高清图像渲染提取配图仍需使用 Poppler `pdftoppm`**（`pdf_extract.py` 不提供图像渲染能力）。完整流程见 [PDF 文档内容提取技能](../tools-scripts/pdf-extraction.md)。
+论文解读类文章必须从 PDF 提取高清原图（≥500KB）。文字与表格提取**首选** `tools/common/pdf_extract.py`（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR），返回失败时才回退 Poppler；**高清图像渲染提取配图仍需使用 Poppler `pdftoppm`**（`pdf_extract.py` 不提供图像渲染能力）。完整流程见 [PDF 文档内容提取技能](../tools-scripts/pdf-extraction.md)。
 
 ```bash
 # 文字与表格提取（首选）
@@ -601,7 +601,7 @@ python tools/common/report_audit.py verdict \
 
 ### PDF 文档内容提取
 
-文字与表格提取**首选** `tools/common/pdf_extract.py`（基于 pdf-inspector 库，支持自动乱码检测 + OCR 回退），返回失败（退出码非 0 / success=false / 扫描件）时才回退 Poppler 工具集；**高清图像渲染提取配图仍需使用 Poppler `pdftoppm`**（`pdf_extract.py` 不提供图像渲染能力）。完整流程见 [PDF 文档内容提取技能](../tools-scripts/pdf-extraction.md)。
+文字与表格提取**首选** `tools/common/pdf_extract.py`（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR），返回失败（退出码非 0 / success=false / 扫描件）时才回退 Poppler 工具集；**高清图像渲染提取配图仍需使用 Poppler `pdftoppm`**（`pdf_extract.py` 不提供图像渲染能力）。完整流程见 [PDF 文档内容提取技能](../tools-scripts/pdf-extraction.md)。
 
 ---
 

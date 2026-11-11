@@ -190,7 +190,7 @@ reports/{公司名}/
 
 ### PDF文档阅读工具（首选 pdf_extract.py）
 
-提取文字与表格**首选** `tools/common/pdf_extract.py`（基于 pdf-inspector 库，支持自动乱码检测 + OCR 回退），返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler 工具集：
+提取文字与表格**首选** `tools/common/pdf_extract.py`（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR），返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler 工具集：
 
 | 工具 | 功能 | 命令示例 |
 |------|------|---------|

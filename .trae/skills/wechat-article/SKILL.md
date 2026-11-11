@@ -318,7 +318,7 @@ python tools/common/tavily_search.py "Qwen3 technical report" --max-results 5
 
 ### PDF文档内容提取（首选 pdf_extract.py）
 
-在公众号文章写作中，常需从 PDF（论文、年报、技术报告）中提取文本内容和高清图表。**文字与表格提取首选** `tools/common/pdf_extract.py`（基于 pdf-inspector 库，支持自动乱码检测 + OCR 回退），返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler 工具集；**高清图像渲染提取配图仍需使用 Poppler `pdftoppm`**（`pdf_extract.py` 不提供图像渲染能力）。
+在公众号文章写作中，常需从 PDF（论文、年报、技术报告）中提取文本内容和高清图表。**文字与表格提取首选** `tools/common/pdf_extract.py`（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR），返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler 工具集；**高清图像渲染提取配图仍需使用 Poppler `pdftoppm`**（`pdf_extract.py` 不提供图像渲染能力）。
 
 #### 首选工具（pdf_extract.py）
 
@@ -326,7 +326,7 @@ python tools/common/tavily_search.py "Qwen3 technical report" --max-results 5
 |------|------|---------|
 | `pdf_extract.py` | 文字与表格提取（首选） | `python tools/common/pdf_extract.py markdown 论文.pdf --save-md --out-dir reports/pdf` |
 | `pdf_extract.py detect` | 分类检测 | `python tools/common/pdf_extract.py detect 论文.pdf` |
-| `pdf_extract.py --force-ocr` | 强制 OCR 提取（乱码时） | `python tools/common/pdf_extract.py text 论文.pdf --force-ocr --ocr-langs chi_sim+eng` |
+| `pdf_extract.py --pages` | 指定页码提取（首轮定位关键页） | `python tools/common/pdf_extract.py text 论文.pdf --pages 0-5` |
 
 #### 文本内容提取工作流
 
@@ -338,14 +338,14 @@ python tools/common/pdf_extract.py detect 论文.pdf
 # 步骤2（首选）：提取 Markdown 并搜索关键内容
 python tools/common/pdf_extract.py markdown 论文.pdf --save-md --out-dir reports/pdf
 
-# 步骤2（OCR 回退）：若 pdf-inspector 提取乱码，自动触发 OCR 回退或手动强制 OCR
-python tools/common/pdf_extract.py text 论文.pdf --force-ocr --ocr-langs chi_sim+eng
+# 步骤2（关键页）：先提取目录/关键页，避免全量解析
+python tools/common/pdf_extract.py text 论文.pdf --pages 0-5
 
 # 步骤2回退：若 pdf_extract.py 返回失败，回退 Poppler 提取文本
 pdftotext -layout 论文.pdf 论文.txt
 grep -n "核心贡献\|创新点\|实验结果" 论文.txt | head -20
 
-# 步骤3（扫描版）：渲染为图像后人工核对或 OCR（回退）
+# 步骤3（扫描版）：渲染为图像后人工核对
 pdftoppm -png -r 300 论文.pdf output/page
 ```
 
@@ -392,10 +392,10 @@ grep -n "净利润\|营业收入\|毛利率\|ROE\|增长率" 601899_2025年报.t
 #### 注意事项
 
 - **首选** `pdf_extract.py` 提取文字与表格；返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler（详见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)）
-- **扫描版PDF**：`pdf_extract.py` 返回 scanned 标志；回退后无法用 `pdftotext` 提取文本，须用 `pdftoppm` 渲染为图像后人工核对（或配合 OCR 工具如 tesseract）
+- **扫描版PDF**：`pdf_extract.py` 返回 scanned 标志；回退后无法用 `pdftotext` 提取文本，须用 `pdftoppm` 渲染为图像后人工核对
 - **图表质量**：文章配图必须 ≥ 500KB，确保手机上清晰可见；900 DPI 起步，不够则升到 1200/1500 DPI（配图渲染始终使用 Poppler `pdftoppm`）
 - **数据验证**：从PDF提取的数据必须与其他来源交叉验证
-- **工具安装**：首选需 `pip install pdf-inspector`；回退需安装 [Poppler for Windows](http://blog.alivate.com.au/poppler-windows/)（Windows）/ Linux、macOS 通常已预装
+- **工具安装**：需 `pip install pymupdf`（云端引擎另需 `MINERU_API_KEY`）；回退需安装 [Poppler for Windows](http://blog.alivate.com.au/poppler-windows/)（Windows）/ Linux、macOS 通常已预装
 - 详细使用指南见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)
 
 ---

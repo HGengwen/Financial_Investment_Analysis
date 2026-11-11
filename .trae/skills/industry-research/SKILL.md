@@ -379,7 +379,7 @@ python tools/common/commodity_price.py --code lc --start 2026-07-25 --end 2026-0
 
 ### PDF 年报提取示例
 
-行业研究的财务质量分析（毛利率、ROE、现金流、负债率）与产业链各环节头部公司交叉验证，须从年报 PDF 一手数据源提取。提取文字与表格**首选** `tools/common/pdf_extract.py`（基于 pdf-inspector 库，能自动还原财务附表），返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler 工具集。完整规范见 [pdf-extraction](../tools-scripts/pdf-extraction.md)。
+行业研究的财务质量分析（毛利率、ROE、现金流、负债率）与产业链各环节头部公司交叉验证，须从年报 PDF 一手数据源提取。提取文字与表格**首选** `tools/common/pdf_extract.py`（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR），返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler 工具集。完整规范见 [pdf-extraction](../tools-scripts/pdf-extraction.md)。
 
 ```bash
 # 1. 下载年报 PDF（A 股）
@@ -400,7 +400,7 @@ pdftoppm -png -r 300 cninfo_reports/601899_2025年报.pdf output/page   # 扫描
 grep -n "净利润\|营业收入\|毛利率\|ROE\|资产负债率" 601899_2025年报.txt
 ```
 
-**扫描版处理**：`pdf_extract.py` detect 返回 `scanned`/`mixed` 或 `scanned=true` 时，说明无法直接提取文字/表格，回退 `pdftoppm` 渲染为图像后人工核对（或配合 OCR 工具如 tesseract），并在报告中标注"资料评级：B级"。
+**扫描版处理**：`pdf_extract.py` detect 返回 `scanned`/`mixed` 或 `scanned=true` 时，说明无法直接提取文字/表格，回退 `pdftoppm` 渲染为图像后人工核对，并在报告中标注"资料评级：B级"。
 
 ---
 

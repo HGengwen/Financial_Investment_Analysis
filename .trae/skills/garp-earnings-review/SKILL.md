@@ -156,8 +156,8 @@ python tools/common/pdf_extract.py detect cninfo_reports/002465_2025年报.pdf
 # 提取含财务附表的 Markdown 并写盘
 python tools/common/pdf_extract.py markdown cninfo_reports/002465_2025年报.pdf --save-md --out-dir reports/pdf
 
-# 强制 OCR 提取（适用于提取乱码时，如 Adobe-CNS1 繁体中文 PDF）
-python tools/common/pdf_extract.py text cninfo_reports/688235_2025年报.pdf --force-ocr --ocr-langs chi_tra+eng
+# 指定页码提取（先定位目录/关键章节）
+python tools/common/pdf_extract.py text cninfo_reports/688235_2025年报.pdf --pages 0-10
 ```
 
 **回退工具（Poppler 工具集，仅当 `pdf_extract.py` 返回失败时使用）**：
@@ -171,8 +171,7 @@ pdftoppm -png cninfo_reports/002465_2025年报.pdf cninfo_reports/002465_2025年
 **注意事项**：
 
 - 首选 `pdf_extract.py` 提取文字与表格；返回失败时才回退 Poppler 工具集（详见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)）
-- `pdf_extract.py` 内置自动乱码检测，当提取文本出现乱码且 tesseract OCR 可用时，自动触发 OCR 回退
-- **繁体中文 PDF**（如百济神州）需使用 `--force-ocr --ocr-langs chi_tra+eng` 指定繁体中文语言包
+- `pdf_extract.py` 走「云端 MinerU VLM 主引擎 + 本地 PyMuPDF 降级」，无 OCR；云端不可用或未授权上传时自动降级本地引擎；繁体中文 PDF（如百济神州）由 VLM 直接识别
 - 如果 PDF 无法提取内容，应在报告中标注「资料评级：B 级」，说明扫描版 PDF 限制
 
 #### 1.3 年报结构化定向抽取
@@ -747,10 +746,10 @@ python tools/a_share/stock_equity.py --code 688981 --download-report --report-ty
 python tools/a_share/stock_equity.py --code 688981 --download-report --report-type semiannual
 python tools/a_share/stock_equity.py --code 688981 --download-report --report-type quarterly
 
-# PDF 检测 / 提取 / 强制 OCR
+# PDF 检测 / 提取
 python tools/common/pdf_extract.py detect cninfo_reports/002465_2025年报.pdf
 python tools/common/pdf_extract.py markdown cninfo_reports/002465_2025年报.pdf --save-md --out-dir reports/pdf
-python tools/common/pdf_extract.py text cninfo_reports/688235_2025年报.pdf --force-ocr --ocr-langs chi_tra+eng
+python tools/common/pdf_extract.py text cninfo_reports/688235_2025年报.pdf --pages 0-10
 
 # 年报结构化定向抽取（员工/子公司/研发/分部/新品/供应链风险）
 python tools/common/annual_report_parser.py reports/pdf/002465_2025年报.md --output-json
@@ -882,7 +881,7 @@ python tools/common/web_search.py "{关键词}"
 | 市场识别失败 / 非三市场标的 | 明确标注「工具未覆盖」，转人工 / 浏览器取数，**不得以境内数据代入境外标的** |
 | 某市场工具连通失败（港美股接口偶发） | 重试 → 仍失败则标注「未取得」，**不以推测代替实测**；关键模块缺失 → **结论降级为观察仓** |
 | **A 股 PDF 下载失败** | **不得进入下一步精读**；标注资料可得性降级并说明原因，改以可用公开数据执行并**逐处标注来源等级**；**不得据此伪造附注分析** |
-| 扫描版 PDF 无法提取 | 标注「资料评级：B 级」并说明扫描件限制；尝试 `--force-ocr` 回退 |
+| 扫描版 PDF 无法提取 | 标注「资料评级：B 级」并说明扫描件限制；可尝试 `--engine mineru` 或回退 Poppler |
 | 渗透率 / 国产化率取不到 | 标注「**未验证**」+ 区间上下限，**不默认落黄金区** |
 | `garp-geo-policy` / `garp-macro` / `garp-valuation` / `garp-management` 未跑过 | 提示先运行；确无法补跑时**显式标注置信度受限**，**不得**以推测填充矩阵 / 区间 / 评分 |
 | 管理层 / 科研转化评分数据缺失 | 标注「数据不足」；**诚信闸门不得因缺失而跳过**（缺失即标注风险，不用高分默认） |

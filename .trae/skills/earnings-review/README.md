@@ -61,7 +61,7 @@
 ```
 /earnings-review 紫金矿业 2024年报
 ```
- 使用 `report_hub.py` 获取年报PDF（ensure），提取关键内容后精读分析
+ 使用 `stock_equity.py --download-report` 获取年报 PDF，再用 `pdf_extract.py extract` 提取关键内容后精读分析
 
 ---
 
@@ -141,8 +141,8 @@
 | A股 | `tools/a_share/stock_info.py` | 股票信息查询 | `python tools/a_share/stock_info.py --search 紫金矿业` |
 | A股 | `tools/a_share/stock_financial.py` | 财务指标（ROE、毛利率等） | `python tools/a_share/stock_financial.py --code 601899` |
 | A股 | `tools/a_share/stock_quote.py` | 历史股价与实时行情 | `python tools/a_share/stock_quote.py --code 601899` |
-| A股 | `tools/common/report_hub.py` | A股财报下载与提取统一入口（带缓存） | `python tools/common/report_hub.py ensure --code 601899 --report-type annual` |
-| A股 | `tools/a_share/stock_equity.py` | 股权结构数据 | `python tools/a_share/stock_equity.py --code 601899` |
+| A股 | `tools/a_share/stock_equity.py` | A股财报 PDF 下载 | `python tools/a_share/stock_equity.py --code 601899 --download-report` |
+| A股 | `tools/common/pdf_extract.py` | PDF 结构化提取（云端 VLM 为主，本地降级，无 OCR） | `python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pdf` |
 | 港股 | `tools/hk_stock/stock_financial.py` | 港股信息与财务指标 | `python tools/hk_stock/stock_financial.py --financial 00700` |
 | 港股 | `tools/hk_stock/stock_quote.py` | 港股历史K线 | `python tools/hk_stock/stock_quote.py --code 00700` |
 | 美股 | `tools/us_stock/stock_info.py` | 美股信息查询 | `python tools/us_stock/stock_info.py --search Apple` |
@@ -161,30 +161,28 @@
 
 ### 财报下载工具（A股专用）
 
-财报精读的核心数据来源是一手财报PDF。A股使用 `report_hub.py ensure` 获取（报告获取与提取统一入口，带下载与提取缓存，详见 [报告下载与提取统一入口](../tools-scripts/report-hub.md)）：
+财报精读的核心数据来源是一手财报PDF。A股使用 `stock_equity.py --download-report` 下载原始 PDF，再用 `pdf_extract.py extract` 结构化提取（详见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)）：
 
 | 功能 | 命令示例 |
 |------|---------|
-| 获取年报 | `python tools/common/report_hub.py ensure --code 601899 --report-type annual` |
-| 获取半年报 | `python tools/common/report_hub.py ensure --code 601899 --report-type semiannual` |
-| 获取季报 | `python tools/common/report_hub.py ensure --code 601899 --report-type quarterly` |
+| 获取年报 | `python tools/a_share/stock_equity.py --code 601899 --download-report --report-type annual` |
+| 获取半年报 | `python tools/a_share/stock_equity.py --code 601899 --download-report --report-type semiannual` |
+| 获取季报 | `python tools/a_share/stock_equity.py --code 601899 --download-report --report-type quarterly` |
 | 股权结构数据 | `python tools/a_share/stock_equity.py --code 601899` |
 
 **文件保存位置**：统一保存到 `./cninfo_reports/` 目录，命名格式：`{股票代码}_{年份}{报告类型}.pdf`
 
-**流程检查点**：确认 report_hub ensure 返回 success=true 后，方可进行后续的财报阅读分析。
+**流程检查点**：确认 `stock_equity.py` 输出的 PDF 路径存在后，方可进行后续的财报阅读分析。
 
-### PDF文档阅读工具（首选 report_hub.py extract）
+### PDF文档阅读工具（首选 pdf_extract.py extract）
 
-提取文字与表格**首选** `report_hub.py extract`（带提取缓存；底层 `pdf_extract.py` 基于 pdf-inspector 库，支持自动乱码检测 + OCR 回退），返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler 工具集：
+提取文字与表格**首选** `pdf_extract.py extract`（云端 MinerU VLM 为主，无 Key/网络失败时自动降级本地 PyMuPDF 并标记 `degraded=true`；无 OCR、不导出图片）：
 
 | 工具 | 功能 | 命令示例 |
 |------|------|---------|
-| `report_hub.py extract` | 财报PDF下载与提取统一入口（首选） | `python tools/common/report_hub.py extract --code 002465 --report-type annual` |
+| `pdf_extract.py extract` | PDF 结构化提取（云端 VLM，无 OCR） | `python tools/common/pdf_extract.py extract ./cninfo_reports/002465_2025年报.pdf` |
 
-**回退方案（Poppler 工具集命令）详见 [报告下载与提取统一入口](../tools-scripts/report-hub.md)。**
-
-详见 [报告下载与提取统一入口](../tools-scripts/report-hub.md)；底层提取指南 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)。
+**输出路径与质量报告字段详见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)。**
 
 ### 精确计算工具
 
@@ -205,12 +203,12 @@
 **搜索规范**（财报精读特有）：
 - 使用 `--time-range month/week` 限制时间范围，财报数据须标注报告期与发布日期
 - 港股公司须 doubao + tavily 双源验证；美股公司须 exa + doubao 双源验证
-- 优先读取一手财报原文（A股 `report_hub.py ensure` 获取 PDF，美股 SEC EDGAR，港股披露易），搜索结果仅作补充
+- 优先读取一手财报原文（A股 `stock_equity.py --download-report` 获取 PDF，美股 SEC EDGAR，港股披露易），搜索结果仅作补充
 - 关键财务数据两源误差>1% 须明确标记，并标注"非原始财报，来自第三方汇总"
 - 管理层语气/承诺追踪须从电话会纪要原文提取，搜索摘要不得替代一手材料
 
 **重要约束**：
-- A股财报必须优先使用 `report_hub.py ensure` 获取原始PDF
+- A股财报必须先使用 `stock_equity.py --download-report` 获取原始 PDF
 - 估值数据须使用 `financial_rigor.py` 校验，禁止 LLM 心算
 - 关键财务数据须至少两个来源交叉验证
 
@@ -232,7 +230,7 @@
 ## 注意事项
 
 - 禁止使用 WebSearch 和 WebFetch 工具（中国大陆地区不可用）
-- A股公司必须首先使用 `report_hub.py ensure` 获取原始财报PDF，**下载完成后方可进行下一步分析**
+- A股公司必须先使用 `stock_equity.py --download-report` 获取原始财报 PDF，**下载完成后方可进行下一步分析**
 - 所有数据必须标注来源，关键财务数据至少两个独立来源交叉验证
 - 误差>1%的关键数据须明确标记
 - 资料评级为B/C级时，必须在报告中标注"非原始来源"或"一手资料不足"

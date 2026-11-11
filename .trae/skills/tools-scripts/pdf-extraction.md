@@ -1,659 +1,234 @@
 ---
 name: pdf-extraction
-description: "PDF文档内容提取技能：首选使用 tools/common/pdf_extract.py（基于 pdf-inspector 库）从PDF格式文档中提取文字和表格等数据和信息；仅当该工具返回失败时才回退使用 Poppler 工具集处理。适用于从下载的年报、财报等PDF文档中获取数据。"
+description: "PDF 结构化提取技能：首选 tools/common/pdf_extract.py（云端 MinerU VLM 为主、本地 PyMuPDF 自动降级，无 OCR、不导出图片）提取文字、表格与公式，适用于从下载的年报、财报等 PDF 获取一手数据。"
 disable-model-invocation: true
 ---
-# PDF文档内容提取技能
+# PDF 文档内容提取技能
 
-**首选手段**：使用 `tools/common/pdf_extract.py`（基于 pdf-inspector 库，底层 Rust）从 PDF 格式文档中提取文字和表格等数据和信息，支持文本版和扫描版 PDF 检测。
+## 一、能力定位
 
-**新增功能（v1.3.0）**：自动乱码检测 + OCR 回退。当检测到提取的文本为乱码（如 Adobe-CNS1 缺少 CMap 映射）且 tesseract OCR 可用时，自动触发 OCR 回退渲染提取。
+`tools/common/pdf_extract.py` 是本项目 **PDF 结构化提取的唯一入口**，采用「云端 VLM 为主 + 本地降级」双引擎：
 
-**回退手段**：仅当 `tools/common/pdf_extract.py` 返回失败时，才使用 **Poppler 工具集**（pdftotext、pdfinfo、pdftoppm）从 PDF 格式文档中提取数据和信息。
+| 路径 | 引擎 | 启用条件 | 特点 |
+|------|------|---------|------|
+| 主路径 | 云端 MinerU VLM | 已配置 `MINERU_API_KEY` 且 `PDF_EXTRACT_UPLOAD_ACK=true`（或本次加 `--ack-upload`） | 页面转图像后由视觉模型识别文字、表格、公式与阅读顺序；字体编码层不参与解析，从机理上消除乱码；表格输出 HTML（保留 `rowspan`/`colspan`） |
+| 降级 | 本地 PyMuPDF 文本层 | 无 Key、未确认外发；`--engine auto` 下云端运行期失败（网络/配额/结构异常）自动降级 | 读取 PDF 文本层 + `find_tables()` 转 HTML；响应标记 `degraded=true`，`warnings` 说明降级原因；**不做块排序与跨页表格合并**，跨页表格按页断开，表格结构可能不完整。`--engine mineru` 强制云端时失败直接报错（`success=false` + `fallback_cmd`），不降级 |
 
-**适用场景**：从下载的年报、季报、半年报等财务报告中提取财务数据和信息。
+**能力边界（重要）**
 
-## 快速开始
-
-```
-# 首选：使用 pdf_extract.py 提取（含表格，自动 OCR 回退）
-python tools/common/pdf_extract.py markdown {PDF文件路径} --save-md
-
-# 强制 OCR 模式（当自动检测未触发时使用）
-python tools/common/pdf_extract.py text {PDF文件路径} --force-ocr
-
-# 回退：pdf_extract.py 失败时使用 Poppler
-pdftotext -layout {PDF文件路径} -
-```
-
-例如：
-
-- `python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --save-md`
-- `python tools/common/pdf_extract.py all ./cninfo_reports/茅台_2024年报.pdf --save-md`
-- `python tools/common/pdf_extract.py detect reports/腾讯_2025Q2财报.pdf`
-- `python tools/common/pdf_extract.py text 688235_2025年报.pdf --force-ocr --ocr-langs chi_tra+eng`
-
-## 设计理念
-
-财务报告是投资研究的重要一手数据来源，但 PDF 格式文档存在以下挑战：
-
-1. **格式多样**：文本版 PDF（可直接提取）vs 扫描版 PDF（图像格式）
-2. **数据提取难度**：财务数据分布在表格、图表中，难以直接复制
-3. **数据准确性要求高**：财务数字必须准确无误，不得有偏差
-4. **文件体积大**：年报通常 100-300 页，需要高效处理
-
-本技能提供**标准化的 PDF 提取流程**，确保数据提取的准确性和效率。
+- **无 OCR**：不存在本地文字识别兜底，也不提供 OCR 相关参数；乱码问题由云端 VLM 承担。
+- **不导出图片**：不生成 `assets/` 目录、Markdown 中不含 `![]()` 图片引用；页面图片仅作为统计量参与路由判断（图表页标记为待人工复核）。
+- 旧版 Poppler 回退流程已废弃，不再推荐；工具返回失败时先用 `diagnose` 排查引擎与前置条件。
 
 ---
 
-## 首选工具：tools/common/pdf_extract.py
+## 二、七个子命令
 
-`tools/common/pdf_extract.py` 是基于 **pdf-inspector** 库（Firecrawl 开源，底层 Rust，Python 绑定）开发的 PDF 文字与表格提取工具，**是 PDF 文档内容提取的首选手段**。它支持自动分类检测、文字提取、含财务附表的 Markdown 提取，能直接还原 PDF 中的表格结构。
-
-### 依赖安装
-
-```bash
-# 核心依赖：pdf-inspector（基于 Firecrawl 开源 Rust 库）
-pip install pdf-inspector
-
-# OCR 回退依赖（处理乱码/扫描版 PDF 时需安装）
-pip install pytesseract pymupdf pillow
-# 并安装 tesseract OCR 引擎（详见下方"使用 Poppler 的注意事项 → 4. 工具可用性"）
-```
-
-> 当前工作环境已安装 pdf-inspector、pytesseract、pymupdf 等依赖。若在其他环境使用，请先执行上述安装命令后再调用。
-
-### 支持的子命令
-
-| 子命令 | 功能 | 说明 |
+| 子命令 | 用途 | 示例 |
 |--------|------|------|
-| `detect` | 分类检测 | 判断 PDF 类型（`text_based`/`scanned`/`mixed`），返回需 OCR 的页码 |
-| `text` | 纯文本提取 | 提取扁平化纯文本（不含表格排版信息），不写文件 |
-| `markdown` | 含表格的 Markdown 提取 | 自动完成类型检测 + 文字提取 + 表格识别 + 多栏重排 |
-| `all` | 全流程 | 依次执行 分类 + 纯文本 + Markdown |
+| `detect` | 快速分类检测，不提取内容；返回 `pdf_type` / `page_count` / `pages_needing_ocr`（语义为"建议改用云端解析的页"）/ `confidence` / `scanned` / `engine` / `degraded` | `python tools/common/pdf_extract.py detect ./cninfo_reports/601899_2025年报.pdf` |
+| `text` | 提取纯文本，仅输出 JSON、不落盘；适合快速定位目录页与章节页码 | `python tools/common/pdf_extract.py text ./cninfo_reports/601899_2025年报.pdf --pages 0-10` |
+| `markdown` | 主路径：提取含表格的 Markdown，可写盘、可输出目录包与质量报告 | `python tools/common/pdf_extract.py markdown ./cninfo_reports/601899_2025年报.pdf --save-md` |
+| `all` | 依次执行 分类 + 纯文本 + Markdown 全流程 | `python tools/common/pdf_extract.py all ./cninfo_reports/601899_2025年报.pdf --save-md` |
+| `extract` | 一步输出目录包（正文 + 质量报告），stdout 输出 JSON 摘要（正文全文见落盘文件） | `python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pdf` |
+| `diagnose` | 预检 + 引擎路由 + 配额探测，不上传、不消耗额度 | `python tools/common/pdf_extract.py diagnose ./cninfo_reports/601899_2026半年报.pdf` |
+| `usage` | 查询 MinerU 云端配额与单文件限制 | `python tools/common/pdf_extract.py usage` |
 
-### 基本用法
-
-```bash
-# (1) 分类检测：判断文本版/扫描版
-python tools/common/pdf_extract.py detect 601899_2025年报.pdf
-
-# (2) 提取纯文本（不写文件，仅输出 JSON）
-python tools/common/pdf_extract.py text 601899_2025年报.pdf
-
-# (3) 提取含财务附表的 Markdown（推荐，能还原表格）
-python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --save-md --out-dir reports/pdf
-
-# (4) 仅提取指定页（0 索引，支持逗号分隔或范围语法）
-python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --pages 0,1
-python tools/common/pdf_extract.py markdown 688235_2025年报.pdf --pages 0-5,10,40-45
-
-# (5) 全流程（分类 + 纯文本 + Markdown）
-python tools/common/pdf_extract.py all 601899_2025年报.pdf --save-md
-
-# (6) 强制 OCR（绕过 pdf-inspector，直接使用 tesseract OCR）
-python tools/common/pdf_extract.py text 601899_2025年报.pdf --force-ocr
-
-# (7) 指定 OCR 语言包（如繁体中文）
-python tools/common/pdf_extract.py text 688235_2025年报.pdf --force-ocr --ocr-langs chi_tra+eng
-```
-
-### 输出与失败判定
-
-所有子命令统一在 stdout 输出 JSON，结构为 `{"success": bool, "data": {...}, "meta": {...}}`。
-
-**判定 `pdf_extract.py` 是否成功**（满足任一即视为失败，回退到 Poppler）：
-
-1. **退出码非 0**：正常返回 0；文件不存在返回 2；处理异常返回 1
-2. **`success` 字段为 `false`**：输出 JSON 中 `success` 为 false
-3. **扫描格式**：`data.scanned.scanned` 为 `true`，或 `data.pdf_type` 为 `scanned`/`mixed`，说明无法直接提取文字/表格，需转交 Poppler（pdftoppm + OCR）流程
-
-### 扫描格式处理
-
-当 `detect` 判定 PDF 为扫描格式（`scanned`/`mixed`）或存在需 OCR 页面时，`pdf_extract.py` 会返回 `data.scanned.scanned = true` 且 `content` 为空。此时优先使用 `--force-ocr` 参数尝试 OCR 提取：
+**按场景选择**
 
 ```bash
-# 优先：强制 OCR 提取（需安装 tesseract + pytesseract + pymupdf）
-python tools/common/pdf_extract.py text 报告.pdf --force-ocr
-
-# 或：转交 Poppler 的 pdftoppm + OCR 流程（见下文"回退到 Poppler 工具集"）
-```
-
-### 自动乱码检测与 OCR 回退（v1.3.0）
-
-当 `pdf_extract.py` 的非强制 OCR 模式（未加 `--force-ocr`）提取文本时，会自动检测以下情况并触发 OCR 回退：
-
-1. **Adobe-CNS1 字体映射失败**：繁体中文 PDF 使用 Adobe-CNS1 CMap 编码，但 pdf-inspector 缺少 CMap 数据文件，导致输出为其他语系字形（藏文、埃塞俄比亚文等）
-2. **其他字体编码不兼容**：PDF 内部字体编码无法被 pdf-inspector 正确解码
-
-**检测机制**：计算文本中 CJK 字符（中文）占比，低于 30% 时判定为乱码，自动回退到 OCR 提取。
-
-**注意**：此检测仅针对**非强制 OCR 模式**。使用 `--force-ocr` 时直接跳过检测，直接使用 OCR。
-
-| 参数 | 说明 | 默认值 |
-|------|------|--------|
-| `--force-ocr` | 强制使用 OCR 提取（绕过 pdf-inspector） | 不启用 |
-| `--ocr-langs` | 指定 tesseract 语言包组合 | `chi_sim+eng` |
-
-**语言包选择建议**：
-
-| 语言包 | 适用场景 |
-|--------|----------|
-| `chi_sim+eng`（默认） | 简体中文 + 英文（如紫金矿业年报） |
-| `chi_tra+eng` | 繁体中文 + 英文（如百济神州年报） |
-| `chi_sim+chi_tra+eng` | 简体 + 繁体 + 英文（混合文档） |
-
----
-
-## 回退手段：Poppler 工具集
-
-**仅当 `tools/common/pdf_extract.py` 返回失败时**，才使用 Poppler 工具集从 PDF 中提取数据和信息。Poppler 是一个开源的 PDF 渲染库，提供以下命令行工具：
-
-| 工具 | 功能 | 主要用途 |
-|------|------|---------|
-| `pdftotext` | 将PDF转换为纯文本 | 提取年报中的文字内容 |
-| `pdfinfo` | 获取PDF文档信息 | 查看页数、标题、作者等元数据 |
-| `pdftoppm` | 将PDF页面渲染为图像 | 处理扫描版PDF、提取图表 |
-
----
-
-## 工具详细使用说明
-
-### pdftotext：提取文本内容
-
-```bash
-# 基本用法：将PDF转换为文本文件
-pdftotext 601899_2025年报.pdf 601899_2025年报.txt
-
-# 保持原始布局（推荐）
-pdftotext -layout 601899_2025年报.pdf 601899_2025年报.txt
-
-# 指定页面范围（只提取第10-20页）
-pdftotext -f 10 -l 20 -layout 601899_2025年报.pdf 601899_2025年报_部分.txt
-
-# 输出到控制台（便于快速查看）
-pdftotext -layout 601899_2025年报.pdf -
-```
-
-**应用场景**：
-- **提取财务报表**：从年报中提取资产负债表、利润表、现金流量表
-- **查找关键数据**：搜索"净利润"、"营业收入"、"毛利率"等关键词
-- **验证数据来源**：与第三方数据源进行交叉验证
-
-**示例：提取关键财务数据**
-
-```bash
-# 提取文本内容
-pdftotext -layout 601899_2025年报.pdf 601899_2025年报.txt
-
-# 搜索关键财务数据
-grep -n "净利润\|营业收入\|毛利率\|ROE\|资产负债率" 601899_2025年报.txt
-
-# 提取特定章节（如财务报表章节）
-pdftotext -f 80 -l 100 -layout 601899_2025年报.pdf 601899_2025年报_财务报表.txt
-```
-
----
-
-### pdfinfo：获取文档信息
-
-```bash
-# 查看PDF基本信息
-pdfinfo 601899_2025年报.pdf
-
-# 输出示例：
-# Title:          紫金矿业2025年年度报告
-# Author:         紫金矿业集团股份有限公司
-# Creator:        Microsoft Word
-# Producer:       Acrobat Distiller
-# CreationDate:   2026-03-15
-# Pages:          256
-# ...
-```
-
-**应用场景**：
-- **确认报告年份**：通过创建日期判断报告是否为最新版
-- **预估数据量**：根据页数规划提取工作量
-- **验证报告完整性**：确认页数与官网公布是否一致
-
-**示例：批量检查年报信息**
-
-```bash
-# 检查多个年报的基本信息
-for file in *.pdf; do
-    echo "=== $file ==="
-    pdfinfo "$file" | grep -E "Title|Pages|CreationDate"
-    echo ""
-done
-```
-
----
-
-### pdftoppm：处理扫描版PDF
-
-**重要**：A股年报常为扫描版PDF（图像格式），无法直接用 pdftotext 提取文本，需要使用 pdftoppm 渲染为图像。
-
-```bash
-# 将PDF页面渲染为高分辨率PNG图像
-pdftoppm -png -r 300 601899_2025年报.pdf output/page
-
-# 渲染指定页面（第50-60页）
-pdftoppm -png -r 300 -f 50 -l 60 601899_2025年报.pdf output/page
-
-# 超高分辨率（用于提取图表）
-pdftoppm -png -r 600 601899_2025年报.pdf output/page
-
-# JPEG格式（文件更小）
-pdftoppm -jpeg -r 300 601899_2025年报.pdf output/page
-```
-
-**应用场景**：
-- **处理扫描版年报**：将扫描版PDF转为图像，便于视觉检查
-- **提取财务图表**：高分辨率渲染年报中的财务图表、数据表格
-- **人工核对**：对关键数据进行人工验证
-
-**示例：提取财务报表页面**
-
-```bash
-# 创建输出目录
-mkdir -p financial_statements
-
-# 假设财务报表在第100-120页
-pdftoppm -png -r 300 -f 100 -l 120 601899_2025年报.pdf financial_statements/page
-
-# 生成的文件：
-# financial_statements/page-100.png
-# financial_statements/page-101.png
-# ...
-```
-
----
-
-## 完整的年报数据提取工作流
-
-### 标准流程（首选 pdf_extract.py）
-
-```bash
-# 步骤1：下载年报PDF（使用A股工具）
-python tools/a_share/stock_equity.py --code 601899 --download-report
-
-# 下载的文件默认保存在 ./cninfo_reports/ 目录
-# 文件命名：{股票代码}_{年份}年报.pdf，如 601899_2025年报.pdf
-
-# 步骤2（首选）：用 pdf_extract.py 分类检测 PDF 类型
-python tools/common/pdf_extract.py detect 601899_2025年报.pdf
-
-# 步骤3（首选）：提取含财务附表的 Markdown 并写盘
-python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --save-md --out-dir reports/pdf
-
-# 若需纯文本，使用 text 子命令
-python tools/common/pdf_extract.py text 601899_2025年报.pdf
-
-# 步骤4：若 pdf_extract.py 返回失败（退出码非0 / success=false / 扫描件），回退到 Poppler
-pdftotext -layout 601899_2025年报.pdf 601899_2025年报.txt   # 文本版
-pdftoppm -png -r 300 601899_2025年报.pdf output/page         # 扫描版
-
-# 步骤5：搜索关键财务数据（文本版）
-grep -n "净利润\|营业收入\|毛利率\|ROE" 601899_2025年报.txt
-
-# 步骤6：数据交叉验证
-# 将提取的数据与其他来源（东方财富、巨潮资讯）进行对比
-python tools/a_share/stock_financial.py --code 601899
-```
-
-### 针对不同类型PDF的处理策略
-
-| PDF类型 | 识别方法 | 首选处理工具 | 回退处理工具 | 数据提取方式 |
-|---------|---------|-------------|-------------|-------------|
-| **文本版PDF** | pdf_extract.py detect 返回 `text_based` | `pdf_extract.py markdown` | `pdftotext` | 直接提取文字/表格，用 grep 搜索关键词 |
-| **扫描版PDF** | pdf_extract.py detect 返回 `scanned`/`mixed` 或 `scanned=true` | `pdf_extract.py` 返回标志，转 Poppler | `pdftoppm + OCR` | 渲染为图像，用 OCR 工具识别或人工核对 |
-| **混合版PDF** | 部分页面可提取，部分需 OCR | `pdf_extract.py`（自动识别表格页） | `pdftotext + pdftoppm` | 区分处理，文本部分直接提取，扫描部分渲染 |
-| **OCR 大文档（300+页）** | 需强制 OCR 提取 | 先提取目录页（0-10页） | 按需提取关键章节 | 避免全量 OCR，节省时间；找到目录后再提取财务章节 |
-
----
-
-### 性能优化建议：OCR 提取大文档分步处理
-
-OCR 渲染每页耗时约 1-2 秒，300+ 页年报全量 OCR 需 5-10 分钟。建议**分步提取**：
-
-```bash
-# 第一步：仅提取前 10 页（目录 + 财务摘要），定位章节位置
-python tools/common/pdf_extract.py text 年报.pdf --force-ocr --ocr-langs chi_tra+eng --pages 0-10
-
-# 第二步：根据目录确定财务报表章节页码，仅提取关键页
-python tools/common/pdf_extract.py markdown 年报.pdf --force-ocr --ocr-langs chi_tra+eng --pages 40-60,80-120 --save-md
-```
-
-**优势**：
-- 避免对整个大 PDF 全量 OCR，节省大量时间
-- 目录帮助定位关键章节，只提取需要的内容
-- 对于 300+ 页年报，通常只需要提取财务报表（50-80 页），可节省 70% 时间
-
----
-
-## 使用 Poppler 的注意事项
-
-### 1. 扫描版PDF限制
-
-- 扫描版PDF无法直接提取文本，必须使用 pdftoppm 转为图像
-- 转换后的图像可以用 OCR 工具进一步处理（如 tesseract）
-- **A股年报常见扫描版**，务必先检查PDF类型
-
-### 2. 文件大小管理
-
-- 高分辨率渲染会生成大量图像文件（每页1-5MB）
-- 300页年报渲染为300dpi PNG，总计约1-1.5GB
-- **建议**：先用低分辨率预览，确定需要的页面后再高分辨率渲染
-
-```bash
-# 低分辨率预览（快速查看）
-pdftoppm -png -r 100 601899_2025年报.pdf preview/page
-
-# 确定需要的页面后，高分辨率渲染
-pdftoppm -png -r 300 -f 100 -l 120 601899_2025年报.pdf output/page
-```
-
-### 3. 内容完整性验证
-
-- 扫描版PDF可能存在字迹模糊、页面倾斜等问题
-- 重要数据建议人工复核，不要完全依赖工具提取
-- **关键数字必须人工验证**：净利润、营业收入、ROE等核心指标
-
-### 4. 工具可用性
-
-Poppler 工具集是第三方命令行工具，需要单独安装。各平台安装方法如下：
-
-**Windows**：
-
-```bash
-# 方式A：choco 安装（推荐，需先安装 Chocolatey）
-choco install poppler
-
-# 方式B：conda 安装（适用于 Anaconda 环境）
-conda install -c conda-forge poppler
-
-# 方式C：下载预编译二进制包
-# 1. 访问 https://github.com/oschwartz10612/poppler-windows 下载最新 Release
-# 2. 解压到本地目录（如 C:\Program Files\poppler）
-# 3. 将 {解压目录}\Library\bin 添加到系统 PATH 环境变量
-```
-
-**Linux**：
-
-```bash
-# Ubuntu / Debian
-sudo apt-get install poppler-utils
-
-# CentOS / RHEL
-sudo yum install poppler-utils
-# 或 dnf 系（Fedora 等）
-sudo dnf install poppler-utils
-
-# Alpine
-apk add poppler-utils
-```
-
-**macOS**：
-
-```bash
-brew install poppler
-```
-
-**验证安装**：运行 `pdftotext -v` 检查是否可用；若显示版本信息则安装成功，若提示"命令未找到"则需将安装目录加入 PATH。
-
-```bash
-# 验证命令
-pdftotext -v
-
-# Windows 下若提示找不到命令，检查 PATH 是否已包含 Poppler 安装目录
-where pdftotext
-```
-
-### tesseract OCR 引擎安装
-
-**OCR 回退功能需要安装 tesseract OCR 引擎，Python 包已提前安装**（`pytesseract`, `pymupdf`, `pillow`），但需要单独安装引擎二进制文件：
-
-**Windows**：
-
-```bash
-# 方式A：从 GitHub 下载安装包
-# 1. 访问 https://github.com/tesseract-ocr/tesseract 下载 UB-Mannheim 编译的安装包
-# 2. 运行安装程序，默认安装路径：C:\Program Files\Tesseract-OCR\tesseract.exe
-# 3. 安装时勾选简体中文 (chi_sim) 和繁体中文 (chi_tra) 语言包
-
-# 方式B：choco 安装（推荐，需先安装 Chocolatey）
-choco install tesseract
-choco install tesseract-chi-sim  # 简体中文语言包
-choco install tesseract-chi-tra  # 繁体中文语言包
-
-# 方式C：winget 安装
-winget install UB-Mannheim.TesseractOCR
-```
-
-**Linux**：
-
-```bash
-# Ubuntu / Debian
-sudo apt-get install tesseract-ocr
-sudo apt-get install tesseract-ocr-chi-sim  # 简体中文
-sudo apt-get install tesseract-ocr-chi-tra  # 繁体中文
-
-# CentOS / RHEL
-sudo yum install tesseract tesseract-devel
-sudo yum install tesseract-langpack-chi-sim
-```
-
-**macOS**：
-
-```bash
-brew install tesseract
-brew install tesseract-lang  # 包含所有语言包
-```
-
-**验证安装**：
-
-```bash
-# 验证命令
-tesseract --version
-
-# 列出可用语言包
-tesseract --list-langs
-```
-
-**当前环境**：tesseract 已安装在 `C:\Program Files\Tesseract-OCR\tesseract.exe`，且已安装 `chi_sim` 和 `chi_tra` 语言包。
-
-### 5. 数据验证原则
-
-- 从PDF提取的数据必须与其他来源进行交叉验证
-- 特别关注数字、单位、小数点位置的准确性
-- **误差>1%必须标记**，参见 [全局约束规范](./global-constraints.md)
-
----
-
-## 扫描版PDF的替代方案
-
-如果 Poppler 无法满足需求，可以考虑以下替代方案：
-
-### 1. OCR工具
-
-| 工具 | 类型 | 特点 | 适用场景 |
-|------|------|------|---------|
-| **tesseract** | 开源 | 免费、支持中文、准确度中等 | 批量处理、预算有限 |
-| **ABBYY FineReader** | 商业 | 准确度高、支持表格识别、价格高 | 专业文档处理、预算充足 |
-| **Adobe Acrobat Pro** | 商业 | 功能全面、PDF原生支持 | 综合PDF处理 |
-
-**tesseract 使用示例**：
-
-```bash
-# 安装tesseract（Windows需要下载安装包）
-# Ubuntu: sudo apt-get install tesseract-ocr tesseract-ocr-chi-sim
-
-# 对渲染的图像进行OCR识别
-tesseract output/page-100.png output/page-100 -l chi_sim
-
-# 批量处理
-for file in output/*.png; do
-    tesseract "$file" "${file%.png}" -l chi_sim
-done
-```
-
-### 2. 在线工具
-
-| 工具 | 网址 | 特点 | 适用场景 |
-|------|------|------|---------|
-| **Adobe Acrobat Online** | adobe.com/acrobat/online | 免费额度、功能全面 | 单个文档处理 |
-| **Smallpdf** | smallpdf.com | 免费额度、界面友好 | 快速转换 |
-| **iLovePDF** | ilovepdf.com | 免费额度、批量处理 | 批量PDF处理 |
-
-**注意**：在线工具可能存在数据隐私风险，敏感财务数据建议使用本地工具。
-
-### 3. 手动处理
-
-对于关键页面和核心数据，建议手动输入：
-
-- **优点**：确保数据准确性，避免工具识别错误
-- **缺点**：效率低，适合少量关键数据
-- **适用场景**：净利润、ROE、毛利率等核心指标的验证
-
-**推荐流程**：
-1. 使用 pdftoppm 渲染关键页面为图像
-2. 在图像上标注关键数据
-3. 手动输入到Excel或研究笔记中
-4. 与其他数据源进行交叉验证
-
----
-
-## 与其他技能的集成使用
-
-本技能为以下投研技能提供 PDF 数据提取支持：
-
-| 技能 | PDF提取应用场景 | 集成方式 |
-|------|----------------|---------|
-| **financial-data** | 从年报PDF提取财务数据进行交叉验证 | 作为数据源之一，与东方财富等数据源对比 |
-| **management-deep-dive** | 从年报PDF提取管理层承诺和发言 | 提取"管理层讨论与分析"章节 |
-| **investment-research** | 从年报PDF提取业务数据、行业分析 | 提取关键章节内容 |
-| **earnings-review** | 从季报PDF提取最新财务数据 | 提取财务报表页面 |
-
-**集成示例**（以 financial-data 为例）：
-
-```bash
-# 步骤1：下载年报PDF
-python tools/a_share/stock_equity.py --code 601899 --download-report
-
-# 步骤2（首选）：用 pdf_extract.py 提取含财务附表的 Markdown
-python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --save-md --out-dir reports/pdf
-
-# 步骤2回退：若 pdf_extract.py 失败，使用 Poppler 提取
-# pdftotext -layout 601899_2025年报.pdf 601899_2025年报.txt
-# grep -n "净利润\|营业收入" 601899_2025年报.txt
-
-# 步骤3：与其他数据源进行交叉验证
-python tools/a_share/stock_financial.py --code 601899
-
-# 步骤4：对比两个来源的数据，计算误差率
-# 如果误差>1%，按照全局约束规范进行标记
-```
-
----
-
-## 常见问题与解决方案
-
-### Q1: 如何判断PDF是文本版还是扫描版？
-
-**首选方法**：使用 `pdf_extract.py detect` 分类检测
-
-```bash
+# 想先知道这份 PDF 是文本版还是扫描版
 python tools/common/pdf_extract.py detect 报告.pdf
+
+# 只想看某几页的文字（不落盘，用于定位财务报表章节）
+python tools/common/pdf_extract.py text 报告.pdf --pages 0-10
+
+# 日常提取（推荐）：目录包 + 质量报告
+python tools/common/pdf_extract.py extract 报告.pdf
+
+# 只要一个单文件 Markdown（兼容旧消费方）
+python tools/common/pdf_extract.py markdown 报告.pdf --save-md
+
+# 排查云端是否可用、当前会走哪个引擎
+python tools/common/pdf_extract.py diagnose 报告.pdf
 ```
 
-- 返回 `pdf_type: "text_based"` -> 文本版PDF，可直接用 `pdf_extract.py markdown` 提取
-- 返回 `pdf_type: "scanned"`/`"mixed"` 或 `scanned.scanned: true` -> 扫描版PDF，转交 Poppler（pdftoppm + OCR）
+---
 
-**回退方法**：使用 pdftotext 快速测试
+## 三、参数表
+
+| 参数 | 语义 | 备注 |
+|------|------|------|
+| `--pages` | 0 基页码表达式，如 `0-5,10`、`0,1,2` | 子集提取不改写输出文件名 |
+| `--page-range` | 1 基区间（如 `1-3`、`1-2,5`），与 `--pages` 互斥 | 内部转换为 0 基；`--page-range 0-2` 会被拒绝 |
+| `--engine {auto,mineru,local}` | 引擎选择，默认 `auto` | `auto`：有 Key 且已确认外发 → 云端；否则本地。`mineru`：无 Key 直接报错 |
+| `--ack-upload` | 本次显式确认允许上传第三方，等价 `PDF_EXTRACT_UPLOAD_ACK=true` | 仅本次生效，不写入 `.env` |
+| `--save-md` | 写盘为 Markdown 单文件 | `markdown` / `all` 支持 |
+| `--bundle` | 输出目录包（正文 + 质量报告） | `markdown` 支持；`extract` 默认开启 |
+| `--emit-json` | 额外输出 `content_list.json` + `document.json`（隐含 `--bundle`） | `markdown` / `extract` 支持 |
+| `--quality-report` | 额外输出质量报告 | 不加 `--bundle` 时写 `{stem}.quality_report.md` |
+| `--out-dir` | 输出根目录，默认 `reports/pdf` | 页码子集需与全量结果并存时用它分目录 |
+
+> `detect` 支持 `--engine`（输出 `engine` / `degraded`，仅用于展示路由结果，不做提取）；`all` 仅支持 `--pages` / `--save-md` / `--out-dir` / `--engine` / `--ack-upload`。
+
+---
+
+## 四、输出结构（严格按方案 §8）
+
+### 4.1 默认单文件
 
 ```bash
-pdftotext -layout 报告.pdf - | head -50
+python tools/common/pdf_extract.py markdown 报告.pdf --save-md
 ```
 
-- 如果能正常输出文本 -> 文本版PDF
-- 如果输出乱码或空白 -> 扫描版PDF
+| 产物 | 路径 |
+|------|------|
+| 正文 Markdown | `reports/pdf/{stem}.md` |
+| 响应 JSON | stdout，`data.file` 给出上述文件绝对路径 |
 
-### Q2: 扫描版PDF如何提取数据？
+输出根目录固定为仓库根下 `reports/pdf`，**与 PDF 所在目录无关**；`--out-dir` 可覆盖。
 
-**方案**：
-1. 使用 pdftoppm 渲染为高分辨率图像
-2. 使用 OCR 工具（如 tesseract）识别文字
-3. 重要数据手动输入验证
+### 4.2 目录包（`extract` 或 `markdown --bundle`）
 
-### Q3: 提取的财务数据如何验证准确性？
+| 产物 | 路径 | 生成条件 |
+|------|------|---------|
+| 正文 Markdown | `reports/pdf/{stem}/{stem}.md` | 始终 |
+| 质量报告 | `reports/pdf/{stem}/quality_report.md` | 始终 |
+| 结构化明细 | `reports/pdf/{stem}/content_list.json` | `--emit-json` |
+| 文档模型 | `reports/pdf/{stem}/document.json` | `--emit-json` |
 
-**验证流程**：
-1. 与第三方数据源（东方财富、巨潮资讯）对比
-2. 计算误差率，误差>1%必须标记
-3. 核心指标（净利润、ROE）建议人工复核
+### 4.3 仅质量报告（`--quality-report` 且不加 `--bundle`）
 
-### Q4: Poppler 工具在哪里下载？
+| 产物 | 路径 |
+|------|------|
+| 质量报告 | `reports/pdf/{stem}.quality_report.md` |
+| 正文 Markdown | `reports/pdf/{stem}.md` |
 
-各平台安装方法详见上文"使用 Poppler 的注意事项 → 4. 工具可用性"，快速指引：
+### 4.4 不生成 `assets/`
 
-- **Windows**: 推荐 `choco install poppler` 或 `conda install -c conda-forge poppler`；亦可在 [oschwartz10612/poppler-windows](https://github.com/oschwartz10612/poppler-windows) 下载预编译包并配置 PATH
-- **Linux**: `sudo apt-get install poppler-utils`（Debian/Ubuntu）
-- **macOS**: `brew install poppler`
-- **验证安装**: 运行 `pdftotext -v`
+任何模式下都不导出图片素材，Markdown 中无图片引用，JSON 中无 `assets_dir`。
 
-### Q5: 如何处理超大PDF文件（如200页年报）？
+### 4.5 缓存语义
 
-**建议**：
-1. 先用 pdfinfo 查看总页数
-2. 用 pdftotext 指定页面范围，分批提取
-3. 重点页面（如财务报表）单独处理
+本工具**没有提取缓存**：重复运行会**覆盖同名文件**。需要同时保留多份产物（如全量 + 章节子集）时，显式指定不同 `--out-dir`：
 
 ```bash
-# 分批提取
-pdftotext -f 1 -l 50 -layout 报告.pdf 报告_第1-50页.txt
-pdftotext -f 51 -l 100 -layout 报告.pdf 报告_第51-100页.txt
+# 全量
+python tools/common/pdf_extract.py extract 报告.pdf
+
+# 章节子集，另存分目录
+python tools/common/pdf_extract.py extract 报告.pdf --pages 40-60 --out-dir reports/pdf/601899_2025年报-ch40-60
+```
+
+PDF 复用由下载端目录保证（`stock_equity.py --report-dir`，同名文件不重复下载）。
+
+---
+
+## 五、质量报告字段
+
+`quality_report.md` 用于判断本次结果能否直接采信，必看以下字段：
+
+| 字段 | 含义 | 使用建议 |
+|------|------|---------|
+| 引擎 | 实际执行引擎（`mineru` / `local`）与模型版本 | `local` 说明为降级结果 |
+| 降级原因 | 云端不可用的具体原因（无 Key、未确认外发、网络/配额/任务失败） | 与 `degraded=true`、`warnings` 对应 |
+| 表格数 | 识别到的表格总数（含跨页合并表） | 与年报实际表格规模比对，明显偏少需复核 |
+| 列一致性 | 每张表的列一致性评分，合格线 0.80 | 低于 0.80 视为结构可疑，回原文核对 |
+| 乱码告警页 | 页级三项判据命中的疑似乱码页（JSON 字段 `garbled_pages`） | 出现即不可直接采信该页数据 |
+| 无文本层页 | 字符数为 0 的页面（扫描图页 / 纯图表页） | 结合原始 PDF 人工查阅，必要时仅对这些页走云端 |
+
+其余章节（页面级质量明细、表格明细、重解析记录、跨页表格合并、复核建议、告警、阈值与口径）用于深查；待复核页字段为 `review_pages`。
+
+---
+
+## 六、无 Key 期间的调试约定
+
+1. `MINERU_API_KEY` 留空（当前调试期默认状态）→ `--engine auto` 固定走本地引擎，响应 `degraded=true`，`warnings` 含「`MINERU_API_KEY` 未配置，已降级本地引擎」。
+2. 验收口径：流程可跑通、产物按第 4 章路径落盘、质量报告可读；不评判表格还原度。
+3. 显式指定 `--engine mineru` 而无 Key 时**直接报错**，并按提示改用 `--engine local`。
+4. Key 到位后无需改代码，只改 `.env`：写入 `MINERU_API_KEY=<key>`（`PDF_EXTRACT_UPLOAD_ACK` 保持 `true`），先 `usage` 验配额，再 `diagnose` 验路由（`engine` 应为 `mineru`）。
+
+```bash
+# 无 Key 时确认降级链路
+python tools/common/pdf_extract.py diagnose ./cninfo_reports/601899_2026半年报.pdf
+python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2026半年报.pdf --engine local
 ```
 
 ---
 
-## 局限性说明
+## 七、标准流程（年报一手数据提取）
 
-1. **扫描版PDF处理限制**：扫描版PDF需要额外使用OCR工具，准确度依赖图像质量；`pdf_extract.py` 检测到扫描格式会返回标志，优先使用 `--force-ocr` 参数尝试 OCR 提取，失败后再转交 Poppler
-2. **表格数据提取困难**：`pdf_extract.py` 能自动还原多数财务附表，但极复杂表格仍可能需手动核对
-3. **数据验证要求**：提取的数据必须与其他来源交叉验证，不能单独使用
-4. **工具依赖性**：首选方式依赖 `pdf-inspector` 库（需 `pip install pdf-inspector`）；OCR 回退需安装 tesseract + pytesseract + pymupdf；回退方式需安装 Poppler 工具集，Windows 用户需要额外配置
+```bash
+# 步骤1：下载原始 PDF（A股，巨潮资讯）
+python tools/a_share/stock_equity.py --code 601899 --download-report --report-type annual --report-dir ./cninfo_reports
+# 产物：./cninfo_reports/601899_2025年报.pdf（半年报/季报改 --report-type semiannual/quarterly）
 
----
+# 步骤2：结构化提取（云端 VLM；无 Key 自动降级本地）
+python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pdf
+# 产物：reports/pdf/601899_2025年报/601899_2025年报.md + quality_report.md
 
-## 快速索引
+# 步骤3：目录页定位（仅 stdout，不落盘）
+python tools/common/pdf_extract.py text ./cninfo_reports/601899_2025年报.pdf --pages 0-10
 
-| 场景 | 首选工具 | 回退工具 | 命令示例 |
-|------|---------|---------|---------|
-| **分类检测** | `pdf_extract.py detect` | `pdftotext - \| head` | `python tools/common/pdf_extract.py detect 年报.pdf` |
-| **提取含表格内容** | `pdf_extract.py markdown` | `pdftotext` | `python tools/common/pdf_extract.py markdown 年报.pdf --save-md` |
-| **提取纯文本** | `pdf_extract.py text` | `pdftotext` | `python tools/common/pdf_extract.py text 年报.pdf` |
-| **全流程提取** | `pdf_extract.py all` | `pdftotext + pdftoppm` | `python tools/common/pdf_extract.py all 年报.pdf --save-md` |
-| **查看PDF信息** | `pdf_extract.py detect` | `pdfinfo` | `python tools/common/pdf_extract.py detect 年报.pdf` |
-| **处理扫描版PDF** | `pdf_extract.py --force-ocr` | `pdftoppm` | `python tools/common/pdf_extract.py text 年报.pdf --force-ocr` |
-| **处理繁体中文PDF** | `pdf_extract.py --ocr-langs chi_tra+eng` | `pdftotext` | `python tools/common/pdf_extract.py text 年报.pdf --force-ocr --ocr-langs chi_tra+eng` |
-| **自动乱码回退** | `pdf_extract.py text`（自动） | `--force-ocr` | `python tools/common/pdf_extract.py text 年报.pdf` |
-| **搜索关键数据** | `pdf_extract.py markdown` | `pdftotext + grep` | `python tools/common/pdf_extract.py markdown 年报.pdf` |
-| **提取特定页面** | `pdf_extract.py markdown --pages`（支持 `0-5,10,20-25` 范围语法） | `pdftotext -f -l` | `python tools/common/pdf_extract.py markdown 年报.pdf --pages 0-5,10,20-25` |
-| **批量OCR处理** | - | `tesseract` | `tesseract page.png output -l chi_sim` |
+# 步骤4：按目录页码提取目标章节（分目录保存，避免覆盖全量结果）
+python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pdf --pages 40-60 --out-dir reports/pdf/601899_2025年报-ch40-60
+```
 
----
+**流程检查点**
 
-## 版本信息
-
-- **版本**：1.3.0
-- **创建日期**：2026-07-22
-- **最后更新**：2026-08-13（新增自动乱码检测 + OCR 回退功能）
-- **维护状态**：活跃维护
-- **依赖工具**：首选 `pdf-inspector` 库（`tools/common/pdf_extract.py`）；OCR 回退 tesseract + pytesseract + pymupdf；回退 Poppler 工具集（pdftotext、pdfinfo、pdftoppm）
-- **相关技能**：[A股数据获取](./a-share-data.md)、[财务计算与验证](./financial-calc.md)、[全局约束规范](./global-constraints.md)、[公共工具索引](./common-tools-guide.md)
+1. 步骤1 后确认 PDF 路径存在，再进入提取。
+2. 步骤2 后先读 `quality_report.md`：`degraded=true` 或存在乱码告警页时，相关数据须回原文核对。
+3. 大文档优先用「目录页定位 → 章节提取」两步法，避免整篇重复解析。
 
 ---
 
-## 免责声明
+## 八、退出码与 JSON 契约
 
-本技能仅供学习研究参考，不构成投资建议。提取的财务数据必须与其他来源进行交叉验证，数据准确性由使用者自行负责。
+所有子命令在 stdout 输出 `{"success": bool, "data": {...}, "meta": {...}}`。
+
+| 退出码 | 含义 |
+|--------|------|
+| 0 | 成功（含降级成功，`degraded=true`） |
+| 1 | 处理失败（引擎异常、配额不足、结构异常等） |
+| 2 | 文件不存在 |
+
+新增字段（只增不减）：`engine`、`degraded`、`table_count`、`invalid_tables`、`review_pages`、`garbled_pages`、`quality_report`、`warnings`、`model_version`、`task_id`、`duration_ms`。
+
+---
+
+## 九、常见问题
+
+**Q1：如何判断 PDF 是文本版还是扫描版？**
+`detect` 返回 `pdf_type`：`text_based` 可直接提取；`scanned` / `mixed` 或 `scanned=true` 说明存在无文本层页，质量报告「无文本层页」会列出具体页码。扫描页不影响整体流程，但该页内容须人工核对原始 PDF。
+
+**Q2：没有 `MINERU_API_KEY` 能用吗？**
+能。`auto` 自动走本地引擎并标记 `degraded=true`；此时表格结构可能不完整、疑似乱码页会进入 `garbled_pages`，不要直接把降级结果当作精确数据。
+
+**Q3：重复提取会不会读到旧结果？**
+不会。没有缓存，每次都是重新解析并覆盖同名文件；要并存多份用 `--out-dir`。
+
+**Q4：表格列串行 / 出现疑似乱码怎么办？**
+先看质量报告的「列一致性」与「乱码告警页」，低于 0.80 或命中告警的页回原始 PDF 核对；确认云端可用时可只对这些页重跑（`--pages` + `--out-dir` 另存）。
+
+**Q5：年报超过云端单文件上限（约 200 页 / 200 MB）怎么办？**
+按章节用 `--pages` 分段提取，各自 `--out-dir` 分目录保存；不要一次性整篇上传。
+
+---
+
+## 十、与其他技能的集成
+
+| 技能 | PDF 提取应用场景 | 集成方式 |
+|------|----------------|---------|
+| **financial-data** | 从年报 PDF 提取财务数据做交叉验证 | 作为数据源之一，与东方财富等对比 |
+| **management-deep-dive** | 提取管理层承诺与发言 | 定位「管理层讨论与分析」章节 |
+| **investment-research** | 提取业务数据、行业分析 | 按章节 `--pages` 定向提取 |
+| **earnings-review** | 从季报 / 年报提取最新财务数据 | `extract` 后读财务报表章节 |
+
+```bash
+# 集成示例（financial-data）
+python tools/a_share/stock_equity.py --code 601899 --download-report
+python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pdf
+python tools/a_share/stock_financial.py --code 601899   # 交叉验证，误差>1% 须标记
+```
+
+**数据验证原则**：从 PDF 提取的数据必须与其他独立来源交叉验证，重点关注数字、单位与小数点位置；误差 >1% 必须标记，参见 [全局约束规范](./global-constraints.md)。

@@ -497,7 +497,7 @@ GARP 链在复用项目通用工具生态的基础上，另有 **9 项专用工�
 | A 股财务指标 | `tools/a_share/stock_financial.py` | `--code` |
 | 港股财务/行情 | `tools/hk_stock/stock_financial.py`、`tools/hk_stock/stock_quote.py` | `--financial` / `--code` |
 | 美股财务/行情 | `tools/us_stock/stock_financial.py`、`tools/us_stock/stock_quote.py` | `--code` |
-| 年报/季报 PDF 获取与提取 | `tools/common/report_hub.py`、`tools/common/pdf_extract.py` | `ensure` / `extract` |
+| 年报/季报 PDF 获取与提取 | `tools/a_share/stock_equity.py`（下载）、`tools/common/pdf_extract.py`（`extract` 提取） | `--code --download-report` / `extract` |
 | 大宗商品价格 | `tools/common/commodity_price.py` | `--code` |
 | 汇率 | `tools/common/fx_rate.py` | `--code` |
 

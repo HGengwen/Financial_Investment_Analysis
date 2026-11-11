@@ -159,7 +159,7 @@ python tools/a_share/stock_equity.py --code {代码} --download-report --report-
 
 **流程检查点**：确认 PDF 文件下载成功后，方可启动后续的 5 个研究 Agent。
 
-**PDF 文档阅读工具**（首选 `pdf_extract.py`，支持自动乱码检测 + OCR 回退）：
+**PDF 文档阅读工具**（首选 `pdf_extract.py`：云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR）：
 
 ```bash
 # 分类检测 PDF 类型
@@ -168,8 +168,8 @@ python tools/common/pdf_extract.py detect cninfo_reports/{代码}_{年份}年报
 # 提取含财务附表的 Markdown 并写盘
 python tools/common/pdf_extract.py markdown cninfo_reports/{代码}_{年份}年报.pdf --save-md --out-dir reports/pdf
 
-# 强制 OCR 提取（适用于扫描版或繁体中文 PDF）
-python tools/common/pdf_extract.py text cninfo_reports/{代码}_{年份}年报.pdf --force-ocr --ocr-langs chi_tra+eng
+# 指定页码提取（先定位目录/关键章节）
+python tools/common/pdf_extract.py text cninfo_reports/{代码}_{年份}年报.pdf --pages 0-10
 
 # 年报 Markdown 定向结构化抽取（员工/子公司/研发/分部/新品/供应链风险）
 python tools/common/annual_report_parser.py reports/pdf/{代码}_{年份}年报.md --output-json
@@ -178,8 +178,8 @@ python tools/common/annual_report_parser.py reports/pdf/{代码}_{年份}年报.
 **注意事项**：
 
 - 首选 `pdf_extract.py` 提取文字与表格；返回失败（退出码非 0 / success=false / 扫描件）时才回退 Poppler 工具集（`pdftotext` / `pdfinfo` / `pdftoppm`）；
-- 繁体中文 PDF（如百济神州）需 `--force-ocr --ocr-langs chi_tra+eng`；
-- 全量 OCR 年报耗时较长，建议先 `detect` 确认页码，用 `--pages` 指定关键页提取；
+- 云端 VLM 不可用或未授权上传时自动降级本地 PyMuPDF 引擎，无 OCR；繁体中文 PDF（如百济神州）由 VLM 直接识别；
+- 全量解析年报耗时较长，建议先 `detect` 确认页码，用 `--pages` 指定关键页提取；
 - 若 PDF 无法提取信息，应在报告中标注「资料评级：B 级」，说明扫描版 PDF 限制，**不得据此伪造附注分析**。
 
 ---

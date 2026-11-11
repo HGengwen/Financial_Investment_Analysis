@@ -55,7 +55,7 @@
 
 | 工具文件           | 功能                                                        | 命令示例                                                            |
 | ------------------ | ----------------------------------------------------------- | ------------------------------------------------------------------- |
-| `pdf_extract.py` | PDF 文字与表格提取（基于 pdf-inspector，面向财报/年报附表） | `python tools/common/pdf_extract.py markdown 601899_2025年报.pdf` |
+| `pdf_extract.py` | PDF 结构化提取（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR，不导出图片） | `python tools/common/pdf_extract.py extract 601899_2025年报.pdf` |
 
 ### 网络搜索工具
 
@@ -1928,22 +1928,37 @@ python tools/common/fx_rate.py --code USDCNY --max-records 100
 
 ---
 
-## 十七、pdf_extract.py - PDF 文字与表格提取
+## 十七、pdf_extract.py - PDF 结构化提取
 
 ### 功能说明
 
-基于 Firecrawl 开源的 **pdf-inspector** 库（底层 Rust，Python 绑定，预编译二进制），从 PDF 格式文档中提取文字与表格，专门面向财报/年报等含复杂附表的文档场景。配合 `stock_equity.py --download-report` 下载的财报 PDF 使用，可完成"下载 → 提取 → 分析"的自动化流程。
+面向财报/年报等含复杂附表的 PDF 文档，采用**云端 MinerU VLM 主引擎 + 本地 PyMuPDF 降级**的双层结构：默认优先调用 MinerU 云端视觉语言模型还原版面与表格；未配置 Key 或未确认数据外发时自动降级到本地文本层解析。配合 `stock_equity.py --download-report` 下载的财报 PDF，可完成"下载 → 提取 → 分析"的自动化流程。
 
-**核心能力**:
+**能力边界**:
 
-- `detect` 分类检测：快速判断 PDF 类型（`text_based`/`scanned`/`mixed`），并返回需 OCR 的页码
-- `text` 纯文本提取：提取扁平化纯文本（不含表格排版信息）
-- `markdown` 含表格的 Markdown 提取：自动完成类型检测 + 文字提取 + 表格识别 + 多栏重排，输出含财务附表的 Markdown
-- `all` 全流程：依次执行 分类 + 纯文本 + Markdown
+- **无 OCR**：不做任何图像文字识别；扫描件由云端 VLM 还原，本地引擎只读文本层
+- **不导出图片**：PDF 内嵌图片仅计数（用于待复核页路由），不落盘，Markdown 中也不生成图片引用
+- **降级允许不完美**：本地降级只做基础清理，不执行块排序与跨页表格合并，跨页表格按页断开属预期行为；表格张数与列一致性只记录、不作验收门槛
 
-**扫描格式检测**：当检测到 PDF 为扫描格式（`scanned`/`mixed` 或含需 OCR 页面）时，`data` 中返回 `"scanned": {"scanned": true, "note": "..."}` 标志，提示调用方需走 OCR 流程，避免对无法提取的文档做无效处理。
+**三种引擎（`--engine`）**:
 
-> **命名说明**：本工具命名为 `pdf_extract.py`（而非 `pdf_inspector.py`），是为了避免与库模块 `pdf_inspector` 同名导致 `import pdf_inspector` 解析到工具自身（同名模块遮蔽问题）。
+| 取值 | 行为 |
+| --- | --- |
+| `auto`（默认） | 已配置 `MINERU_API_KEY` 且 `PDF_EXTRACT_UPLOAD_ACK=true`（或本次加 `--ack-upload`）时走云端，否则降级本地并记录 `degraded_reason` |
+| `mineru` | 强制云端；缺 Key 或未确认外发时直接报错（`success=false` + `fallback_cmd`），不静默降级 |
+| `local` | 强制本地 PyMuPDF：文本层 span 拼接 + `find_tables()` 还原表格 |
+
+**七个子命令**:
+
+| 子命令 | 功能 | 是否落盘 |
+| --- | --- | --- |
+| `detect` | 快速分类（`text_based`/`mixed`/`scanned`），返回总页数、建议云端解析页、疑似乱码页 | 否 |
+| `text` | 提取纯文本，仅放 `data.content` | 否 |
+| `markdown` | 提取含表格的 Markdown，可选写盘、目录包、质量报告、结构化 JSON | 视参数 |
+| `all` | 依次执行分类 + 纯文本 + Markdown | 视 `--save-md` |
+| `extract` | 一步产出目录包（正文 Markdown + 质量报告），可选结构化 JSON | 是 |
+| `diagnose` | 诊断引擎路由与前置条件（Key、上传确认、PyMuPDF 版本等），不上传、不消耗配额 | 否 |
+| `usage` | 查询 MinerU 云端配额与可用性 | 否 |
 
 ### 使用方法
 
@@ -1958,53 +1973,48 @@ python tools/common/pdf_extract.py detect 601899_2025年报.pdf
 ```json
 {
   "success": true,
+  "command": "detect",
   "data": {
     "pdf_type": "text_based",
     "page_count": 352,
     "pages_needing_ocr": [],
-    "confidence": 1.0,
-    "scanned": {"scanned": false}
+    "confidence": 0.95,
+    "encrypted": false,
+    "garbled_pages": [],
+    "text_pages": [0, 1, 2],
+    "scanned": false
   },
   "meta": {"tool": "pdf_extract", "command": "detect", "pdf": "601899_2025年报.pdf"}
 }
 ```
 
+> `pages_needing_ocr` 字段名为兼容旧版保留，语义已调整为"建议改用云端引擎解析的页"（无文本层或无可信文本层的页），不再表示将执行 OCR。
+
 #### 2. 提取纯文本
 
 ```bash
-python tools/common/pdf_extract.py text 601899_2026半年报.pdf
+python tools/common/pdf_extract.py text 601899_2025年报.pdf --pages 0-5
 ```
 
-**说明**：纯文本不写 txt 文件，仅放入 JSON 的 `data.content` 字段。
-
-**输出示例**:
-
-```json
-{
-  "success": true,
-  "data": {
-    "scanned": {"scanned": false},
-    "length": 2384,
-    "content": "紫金矿业集团股份有限公司 ..."
-  },
-  "meta": {"tool": "pdf_extract", "command": "text"}
-}
-```
+**说明**：纯文本不写 txt 文件，仅放入 JSON 的 `data.content`；`data` 同时返回 `engine` / `degraded` / `degraded_reason` / `warnings` / `garbled_pages`。
 
 #### 3. 提取含表格的 Markdown
 
 ```bash
-# 提取全部页
+# 全量提取（仅 stdout）
 python tools/common/pdf_extract.py markdown 601899_2026半年报.pdf
 
-# 仅提取指定页（0 索引，逗号分隔）
-python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --pages 0,1
-
-# 将 Markdown 写盘为 md 文件
+# 写盘为 reports/pdf/{stem}.md
 python tools/common/pdf_extract.py markdown 601899_2026半年报.pdf --save-md
 
-# 指定 md 输出目录（默认 reports/pdf）
-python tools/common/pdf_extract.py markdown 601899_2026半年报.pdf --save-md --out-dir reports/pdf
+# 写入目录包 + 质量报告（需同时加 --save-md 才会写正文）
+python tools/common/pdf_extract.py markdown 601899_2026半年报.pdf --bundle --save-md --quality-report
+
+# 额外输出 content_list.json / document.json（隐含 --bundle）
+python tools/common/pdf_extract.py markdown 601899_2026半年报.pdf --emit-json --save-md
+
+# 指定页（0 索引，支持区间与混合写法）
+python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --pages 0-5,10
 ```
 
 **输出示例**:
@@ -2012,87 +2022,150 @@ python tools/common/pdf_extract.py markdown 601899_2026半年报.pdf --save-md -
 ```json
 {
   "success": true,
+  "command": "markdown",
   "data": {
-    "scanned": {"scanned": false},
-    "title": "601899_2026半年报",
+    "page_count": 352,
+    "pdf_type": "text_based",
     "pages_with_tables": [2],
     "pages_with_columns": [],
-    "processing_time_ms": 950,
+    "garbled_pages": [],
+    "engine": "mineru",
+    "degraded": false,
+    "processing_time_ms": 18422,
     "length": 3210,
     "content": "| 项目 | 本期 | 上期 |\n|---|---|---|\n| ... |",
-    "file": null
+    "file": "F:\\Financial_Investment_Analysis\\reports\\pdf\\601899_2026半年报.md",
+    "quality_report": null
   },
-  "meta": {"tool": "pdf_extract", "command": "markdown"}
+  "meta": {"tool": "pdf_extract", "command": "markdown", "pdf": "601899_2026半年报.pdf"}
 }
 ```
 
 #### 4. 全流程
 
 ```bash
-# 全流程（分类 + 纯文本 + Markdown），Markdown 写盘
+# 分类 + 纯文本 + Markdown，Markdown 写盘
 python tools/common/pdf_extract.py all 601899_2026半年报.pdf --save-md
 ```
 
-**输出示例**（`data` 含 `classify`/`text`/`markdown` 三个子块）:
+**输出说明**（`data` 含 `classify`/`text`/`markdown` 三个子块）:
 
 ```json
 {
   "success": true,
   "data": {
-    "classify": {"pdf_type": "text_based", "page_count": 3, "pages_needing_ocr": [], "confidence": 1.0},
+    "classify": {"pdf_type": "text_based", "page_count": 3, "pages_needing_ocr": [], "garbled_pages": []},
     "text": {"length": 2384, "content": "..."},
-    "markdown": {"title": "601899_2026半年报", "pages_with_tables": [2], "pages_with_columns": [], "processing_time_ms": 950, "length": 3210, "content": "..."}
+    "markdown": {"pages_with_tables": [2], "length": 3210, "content": "...", "file": "..."},
+    "engine": "local",
+    "degraded": true,
+    "warnings": []
   },
   "meta": {"tool": "pdf_extract", "command": "all"}
 }
 ```
 
+#### 5. 目录包提取（推荐入口）
+
+```bash
+python tools/common/pdf_extract.py extract 601899_2025年报.pdf
+
+# 附带结构化 JSON
+python tools/common/pdf_extract.py extract 601899_2025年报.pdf --emit-json
+```
+
+默认产出 `reports/pdf/601899_2025年报/601899_2025年报.md` 与 `quality_report.md`；stdout 返回响应 JSON，`data.file` / `data.quality_report` 为绝对路径。
+
+#### 6. 引擎诊断
+
+```bash
+python tools/common/pdf_extract.py diagnose 601899_2025年报.pdf
+python tools/common/pdf_extract.py diagnose 601899_2025年报.pdf --engine local
+```
+
+返回 `engine_requested` / `engine_resolved` / `degraded` / `reason`、`api_key_configured`、`upload_ack`、`local_engine.version`、`cloud_engine.available`，以及该 PDF 的分类结果；不上传文件、不消耗配额。
+
+#### 7. 配额查询
+
+```bash
+python tools/common/pdf_extract.py usage
+```
+
+未配置 Key 或网络失败时返回 `available=false` 与原因，不抛异常，不影响离线使用。
+
 ### 参数说明
 
-| 参数          | 适用子命令     | 默认值          | 说明                                          |
-| ------------- | -------------- | --------------- | --------------------------------------------- |
-| `<pdf>`     | 全部           | 必填            | PDF 文件路径                                  |
-| `--pages`   | markdown / all | 全部页          | 仅提取指定页（0 索引，逗号分隔，如`0,1,2`） |
-| `--save-md` | markdown / all | 关闭            | 是否将 Markdown 写盘为 md 文件                |
-| `--out-dir` | markdown / all | `reports/pdf` | md 文件输出目录                               |
+| 参数 | 适用子命令 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `<pdf>` | 除 `usage` 外全部 | 必填 | PDF 文件路径 |
+| `--pages` / `--page-range` | text / markdown / all / extract | 全部页 | `--pages` 用 **0 索引**（如 `0-5,10`）；`--page-range` 用 **1 基区间**（如 `1-6,11`），两者互斥 |
+| `--engine` | detect / text / markdown / all / extract / diagnose | `auto` | `auto` / `mineru` / `local` |
+| `--ack-upload` | 同上 | 关闭 | 本次显式确认允许上传 PDF（等价 `PDF_EXTRACT_UPLOAD_ACK=true`） |
+| `--save-md` | markdown / all | 关闭 | 是否将 Markdown 写盘为 md 文件 |
+| `--bundle` | markdown | 关闭 | 写入目录包（含质量报告） |
+| `--emit-json` | markdown / extract | 关闭 | 输出 `content_list.json` / `document.json`（markdown 下隐含 `--bundle`） |
+| `--quality-report` | markdown | 关闭 | 额外输出质量报告，`--bundle` 时自动开启 |
+| `--out-dir` | markdown / all / extract | `reports/pdf` | 输出根目录 |
 
-### 扫描格式处理
+> `detect` / `usage` 不接受引擎与页码参数。
 
-当 `detect` 判定 PDF 为扫描格式（`scanned`/`mixed`）或存在需 OCR 页面时，各子命令会返回 `data.scanned.scanned = true` 且 `content` 为空。此时应转交 OCR 流程处理，而非继续做文本/表格提取。
+### 输出路径
 
-**扫描件输出示例**:
+默认根目录为工作区根目录下的 `reports/pdf/`（与源 PDF 所在目录无关）；文件名以源 PDF 的 `stem` 为基准，页码子集不改写文件名，需要与全量结果并存时用 `--out-dir` 另置目录。
 
-```json
-{
-  "success": true,
-  "data": {
-    "scanned": {
-      "scanned": true,
-      "note": "检测到扫描格式或含需 OCR 的页面，无法直接提取文本/表格，请使用 OCR 流程处理（需要 OCR 的页码: [0, 1]）。"
-    },
-    "length": 0,
-    "content": ""
-  },
-  "meta": {"tool": "pdf_extract", "command": "text"}
-}
-```
+| 场景 | 命令 | 产物 |
+| --- | --- | --- |
+| 默认单文件 | `markdown <pdf> --save-md` | `reports/pdf/{stem}.md` |
+| 仅质量报告 | `markdown <pdf> --save-md --quality-report` | `reports/pdf/{stem}.md` + `reports/pdf/{stem}.quality_report.md` |
+| 目录包 | `markdown <pdf> --bundle --save-md` | `reports/pdf/{stem}/{stem}.md` + `reports/pdf/{stem}/quality_report.md` |
+| 目录包 + JSON | `extract <pdf> --emit-json` | 上述两份 + `content_list.json` + `document.json` |
+
+不生成 `assets/` 目录，Markdown 中不含任何图片引用。
+
+### 质量报告
+
+`quality_report.md` 固定包含九个章节：
+
+1. **任务概览**：源文件、文件体积、总页数、参与提取页数、引擎、解析档位、模型版本、是否降级、降级原因、任务 ID、耗时、API 基址、限额快照、分段策略、文档分类
+2. **汇总**：内容块数、公式数、旋转表格数、文本层页数（本地）/有文本页数（云端）、表格数、有效/无效表格数、跨页合并次数、页级重解析页数、乱码告警页数、待人工复核页数
+3. **页面级质量**：页码、字符数、图片数、表格数、空值率、列一致性、路由、说明
+4. **表格明细**：页码、行数、列数、空值率、列一致性、数值占比、合并单元格、判定、原因
+5. **重解析记录**
+6. **跨页表格合并**（本地降级路径固定写明未执行）
+7. **复核建议**
+8. **告警**：引擎 `warnings` 原文
+9. **阈值与口径**
+
+### 无文本层页与乱码告警
+
+- **无文本层页**：`detect` 将无文本层的图片页列为建议云端解析页并写入 `pages_needing_ocr`；提取时该页标记 `needs_manual_review`，`warnings` 提示"本地引擎无法还原，建议改用 `--engine mineru`"
+- **乱码告警（只告警、不修复）**：按页检测替换字符（≥3 个）、Unicode 私用区字符（占比 ≥5%）、外语系字符（藏/埃塞/阿拉伯/西里尔，占比 ≥5%，仅中英文档）、编码错位片段（≥3 处）四类判据，命中页写入 `garbled_pages` 与质量报告；不会触发 OCR，也不会改写正文
+- **降级可见**：`auto` 的每次降级都会在 `degraded` / `degraded_reason` 与质量报告中显式记录，不静默
 
 ### 与财报下载工具配合
 
 ```bash
 # 1. 下载财报 PDF（见"五、stock_equity.py"）
-python tools/a_share/stock_equity.py --code 601899 --download-report
+python tools/a_share/stock_equity.py --code 601899 --download-report --report-type annual --report-dir ./cninfo_reports
 
-# 2. 提取财报中的财务附表
-python tools/common/pdf_extract.py markdown cninfo_reports/601899_2025年报.pdf --save-md --out-dir reports/pdf
+# 2. 目录包提取（正文 + 质量报告）
+python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pdf
+
+# 3. 目录页定位（仅 stdout，不落盘）
+python tools/common/pdf_extract.py text ./cninfo_reports/601899_2025年报.pdf --pages 0-10
+
+# 4. 章节子集提取
+python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pdf --pages 40-60 --out-dir reports/pdf/601899_2025年报-ch40-60
 ```
 
 ### 注意事项
 
-1. **依赖库**：`pip install pdf-inspector`，当前环境已安装
-2. **扫描件**：扫描格式 PDF 无法直接提取文字/表格，需 OCR 流程；工具会返回 `scanned` 标志提示
-3. **年报体积**：A股年报通常 300+ 页，`markdown`/`all` 全文提取较耗时，可用 `--pages` 限定关键页
-4. **测试软件**：单元测试 `tests/common/test_pdf_extract.py`，集成测试 `tests/common/test_pdf_extract_integration.py`
+1. **依赖**：本地引擎依赖 `pymupdf`，云端引擎依赖 `httpx`；缺依赖时返回可执行提示（`fallback_cmd`）
+2. **云端鉴权**：需配置 `MINERU_API_KEY` 并确认数据外发（`PDF_EXTRACT_UPLOAD_ACK=true` 或 `--ack-upload`）；未确认时 `auto` 自动走本地
+3. **年报体积**：A股年报通常 300+ 页，超过云端单任务页数上限时分段提取（`--pages` 配合 `--out-dir`）
+4. **扫描件**：本地引擎无 OCR，纯扫描页只能由云端 VLM 还原；无 Key 场景下这些页会留空并触发告警
+5. **重复运行**：产物按同名覆盖；需保留多份结果时用 `--out-dir` 分目录
+6. **测试文件**：单元测试 `tests/common/test_pdf_extract.py`，集成测试 `tests/common/test_pdf_extract_integration.py`
 
 ---
 
@@ -2381,14 +2454,14 @@ python tools/common/commodity_price.py --code cu --max-records 5
 # 下载财报 PDF（见"五、stock_equity.py"）
 python tools/a_share/stock_equity.py --code 601899 --download-report
 
-# 分类检测（判断是否扫描件、总页数）
+# 分类检测（判断 PDF 类型、总页数、建议云端解析页）
 python tools/common/pdf_extract.py detect cninfo_reports/601899_2025年报.pdf
 
-# 提取含财务附表的 Markdown 并写盘
-python tools/common/pdf_extract.py markdown cninfo_reports/601899_2026半年报.pdf --save-md --out-dir reports/pdf
+# 目录包提取（正文 Markdown + 质量报告）
+python tools/common/pdf_extract.py extract cninfo_reports/601899_2026半年报.pdf
 
-# 全流程（分类 + 纯文本 + Markdown）
-python tools/common/pdf_extract.py all cninfo_reports/601899_2026半年报.pdf --save-md
+# 章节子集提取（大年报按段处理）
+python tools/common/pdf_extract.py extract cninfo_reports/601899_2025年报.pdf --pages 40-60 --out-dir reports/pdf/601899_2025年报-ch40-60
 ```
 
 ### 场景9: 获取国际货币汇率

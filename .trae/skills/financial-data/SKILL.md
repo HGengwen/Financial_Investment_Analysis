@@ -67,20 +67,19 @@ python tools/a_share/stock_equity.py --code 601899 --download-report --report-ty
 
 **PDF文档阅读工具（首选 pdf_extract.py）**：
 
-提取 PDF 文字与表格**首选** `tools/common/pdf_extract.py`（基于 pdf-inspector 库，能自动还原财务附表），支持自动乱码检测 + OCR 回退；仅当返回失败（退出码非0 / success=false / 扫描件）时回退 Poppler 工具集。
+提取 PDF 文字与表格**首选** `tools/common/pdf_extract.py`（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR）；仅当返回失败（退出码非0 / success=false / 扫描件）时回退 Poppler 工具集。
 
 | 工具 | 功能 | 命令示例 |
 | ---- | ---- | -------- |
 | `pdf_extract.py` | PDF文字与表格提取（首选） | `python tools/common/pdf_extract.py markdown cninfo_reports/601899_2025年报.pdf --save-md` |
-| `pdf_extract.py --force-ocr` | 强制 OCR 提取（Adobe-CNS1 乱码时） | `python tools/common/pdf_extract.py text cninfo_reports/688235_2025年报.pdf --force-ocr --ocr-langs chi_tra+eng` |
+| `pdf_extract.py --pages` | 指定页码提取（大文件先定位关键页） | `python tools/common/pdf_extract.py text cninfo_reports/688235_2025年报.pdf --pages 0-5` |
 | `pdftotext` | 将PDF转换为纯文本（回退） | `pdftotext -layout cninfo_reports/601899_2025年报.pdf 601899_2025年报.txt` |
 | `pdfinfo` | 获取PDF文档信息（回退） | `pdfinfo cninfo_reports/601899_2025年报.pdf` |
 | `pdftoppm` | 将PDF渲染为图像（回退） | `pdftoppm -png -r 300 cninfo_reports/601899_2025年报.pdf output/page` |
 
 **注意**：
 - 首选 `pdf_extract.py` 提取文字与表格；返回失败时才回退 Poppler 工具集（详见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)）
-- `pdf_extract.py` 内置自动乱码检测，当 pdf-inspector 提取文本出现乱码（如 Adobe-CNS1 字体编码问题）且 tesseract OCR 可用时，自动触发 OCR 回退
-- **繁体中文 PDF**（如百济神州）需使用 `--force-ocr --ocr-langs chi_tra+eng` 指定繁体中文语言包
+- `pdf_extract.py` 走「云端 MinerU VLM 主引擎 + 本地 PyMuPDF 降级」，无 OCR；云端不可用或未授权上传时自动降级本地引擎；繁体中文 PDF（如百济神州）由 VLM 直接识别
 - 扫描版PDF无法用 pdftotext 提取文本，须用 pdftoppm 渲染为图像后人工核对
 - 详细使用指南见下方"工具使用指南 → PDF文档内容提取"章节
 
@@ -250,7 +249,7 @@ python tools/a_share/stock_equity.py --code 601899 --download-report --report-ty
 
 ### PDF文档内容提取（首选 pdf_extract.py）
 
-下载的财报PDF提取文字与表格**首选** `tools/common/pdf_extract.py`（基于 pdf-inspector 库，支持自动乱码检测 + OCR 回退），仅当返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler 工具集。完整规范见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)。
+下载的财报PDF提取文字与表格**首选** `tools/common/pdf_extract.py`（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR），仅当返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler 工具集。完整规范见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)。
 
 #### 年报数据提取工作流
 
@@ -265,9 +264,8 @@ python tools/common/pdf_extract.py detect 601899_2025年报.pdf
 # 步骤3（首选）：提取含财务附表的 Markdown 并写盘
 python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --save-md --out-dir reports/pdf
 
-# 步骤3（OCR 回退）：若 pdf-inspector 提取乱码，自动触发 OCR 回退
-# 也可手动强制 OCR（适用于繁体中文 PDF 如百济神州）
-python tools/common/pdf_extract.py text 688235_2025年报.pdf --force-ocr --ocr-langs chi_tra+eng
+# 步骤3（指定页码）：先提取目录/关键页，避免全量解析
+python tools/common/pdf_extract.py text 601899_2025年报.pdf --pages 0-10
 
 # 步骤3回退：若 pdf_extract.py 返回失败，回退 Poppler
 pdftotext -layout 601899_2025年报.pdf 601899_2025年报.txt   # 文本版
@@ -280,10 +278,9 @@ pdftoppm -png -r 300 601899_2025年报.pdf output/page          # 扫描版
 #### 注意事项
 
 - **首选** `pdf_extract.py` 提取文字与表格；返回失败（退出码非0 / success=false / 扫描件）时回退 Poppler 工具集
-- **自动乱码回退**：`pdf_extract.py` 内置 CJK 占比检测，低于 30% 时自动触发 OCR 回退（需安装 tesseract）
-- **繁体中文 PDF**（如百济神州）：建议使用 `--force-ocr --ocr-langs chi_tra+eng` 指定繁体中文语言包
-- **扫描版PDF**：`pdf_extract.py` 会返回 scanned 标志；回退 Poppler 后无法用 `pdftotext` 提取文本，须用 `pdftoppm` 渲染为图像后人工核对（或配合 OCR 工具如 tesseract）
-- **工具安装**：首选需 `pip install pdf-inspector`；OCR 回退需安装 tesseract + pytesseract + pymupdf；回退需安装 Poppler
+- **引擎路由**：`pdf_extract.py` 默认 `--engine auto`（云端 MinerU VLM → 本地 PyMuPDF 降级），无 OCR；云端不可用/未授权上传时自动走本地引擎
+- **扫描版PDF**：`pdf_extract.py` 会返回 scanned 标志；回退 Poppler 后无法用 `pdftotext` 提取文本，须用 `pdftoppm` 渲染为图像后人工核对
+- **工具安装**：需 `pip install pymupdf`；云端引擎需配置 `MINERU_API_KEY`，回退需安装 Poppler
 - **数据验证**：从PDF提取的数据必须与其他来源交叉验证，特别关注数字、单位、小数点位置
 - **文件大小**：高分辨率渲染会生成大量图像（每页1-5MB），建议先低分辨率预览定位页面后再高分辨率渲染
 

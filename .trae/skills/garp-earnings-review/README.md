@@ -162,7 +162,7 @@
 | 行情 / 动量 / 技术面 | `tools/a_share/stock_quote.py --code {代码} --momentum --auto-peers` |
 | 财务指标 | `tools/a_share/stock_financial.py --code {代码} --indicator … --advanced …`；港股 `--financial`；美股 `--indicators` / `--financials` |
 | 财报下载（A 股前置） | `tools/a_share/stock_equity.py --code {代码} --download-report --report-type annual` |
-| PDF 提取 | `tools/common/pdf_extract.py`（`detect` / `markdown` / `text --force-ocr`） |
+| PDF 提取 | `tools/common/pdf_extract.py`（`detect` / `markdown` / `text` / `extract`；云端 VLM + 本地降级，无 OCR） |
 | 年报结构化抽取 | `tools/common/annual_report_parser.py {年报.md} --output-json` |
 | 精确算术（**禁 LLM 心算**） | `tools/common/financial_rigor.py`（`cross-validate` / `verify-market-cap` / `verify-valuation` / `adjusted-peg` / `rule-of-40` / `ev-sales` / `roic` / `incremental-roic` / `wacc` / `implied-growth` / `dcf` / `pe-percentile` / `calc`） |
 | 治理与管理层 | `tools/specialized/governance_data.py`（`management` / `research` / `esg`） |

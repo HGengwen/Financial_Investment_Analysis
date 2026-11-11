@@ -1,5 +1,7 @@
 # A股财报下载与提取统一缓存方案（report_hub）
 
+> **已废弃（2026-11-11）**：`report_hub.py` 未落地并已退场，本文仅作存档；现行流程见《[PDF提取模块重构方案-云端VLM与本地降级](PDF提取模块重构方案-云端VLM与本地降级.md)》§10.9。
+
 > 状态：待确认（2026-08-15）
 > 新增文件：`tools/common/report_hub.py`（统一入口）、`tests/common/test_report_hub.py`、`.trae/skills/tools-scripts/report-hub.md`
 > 改造文件：`tools/a_share/stock_equity.py`（复用其下载逻辑，不改动其对外接口）、约 10+ 个技能文件（SKILL.md / README.md）、`tools-scripts/` 指南文档（a-share-data.md / pdf-extraction.md / common-tools-guide.md）、`docs/A股工具使用指南.md`（新增章节 + 引导修改）

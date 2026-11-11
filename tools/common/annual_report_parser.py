@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A 股/港股年报 Markdown 定向抽取器（阶段四：年报解析）。
 
-输入为 `pdf_extract` / `report_hub.py extract` 产出的年报 markdown（可能含不规整的
+输入为 `pdf_extract.py extract` 产出的年报 markdown（可能含不规整的
 pdf 文本抽取痕迹，如单元格内多余 `|`、跨行错位）。本模块按技能文件的年报章节定位，
 定向抽取以下七大类字段并输出结构化 JSON（每项带 confidence 与源文本摘录，供上层
 LLM 做人才维度与地缘 Y 轴评估，最终判定交给评分引擎而非本解析器）：
@@ -21,7 +21,7 @@ Usage:
     python tools/common/annual_report_parser.py <年报md路径> [--output-json]
 
     from tools.common import annual_report_parser
-    res = annual_report_parser.parse_markdown_file("cninfo_reports/extracted/xxx.md")
+    res = annual_report_parser.parse_markdown_file("reports/pdf/xxx.md")
 """
 
 from __future__ import annotations

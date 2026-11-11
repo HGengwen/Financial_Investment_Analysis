@@ -605,7 +605,7 @@ AI无法和管理层面对面交流，但可以通过公开渠道的侧面信息
 
 ### PDF文档内容提取（首选 pdf_extract.py）
 
-下载的财报 PDF 提取管理层承诺、战略发言等内容时，**首选** `tools/common/pdf_extract.py`：
+下载的财报 PDF 提取管理层承诺、战略发言等内容时，**首选** `tools/common/pdf_extract.py`（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR）：
 
 ```bash
 # 分类检测 PDF 类型
@@ -614,8 +614,8 @@ python tools/common/pdf_extract.py detect 601899_2025年报.pdf
 # 提取 Markdown（含表格）并写盘
 python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --save-md --out-dir reports/pdf
 
-# 强制 OCR 提取（适用于 pdf-inspector 提取乱码时）
-python tools/common/pdf_extract.py text 688235_2025年报.pdf --force-ocr --ocr-langs chi_tra+eng
+# 指定页码提取（先定位目录/关键章节）
+python tools/common/pdf_extract.py text 688235_2025年报.pdf --pages 0-10
 ```
 
 **⚠️ 汇率获取强制规范**：任何涉及汇率折算的场景，**必须首选 `python tools/common/fx_rate.py --code USDCNY,HKDCNY` 获取实时汇率**。仅当 `fx_rate.py` 返回失败时，才可回退搜索工具。

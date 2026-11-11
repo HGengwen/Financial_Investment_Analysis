@@ -20,7 +20,7 @@
 - `docs/` — 工具使用指南（A股/港股/美股）与 `dev_docs/` 开发记录
 - `tests/` — pytest 单元/集成测试（对应 tools/ 各模块）
 - `.env` / `.env.example` — 环境变量配置（API密钥、限流参数、缓存 TTL 等）
-- `requirements.txt` — Python 依赖清单（akshare、yfinance、pandas、requests、mcp、pdf-inspector 等）
+- `requirements.txt` — Python 依赖清单（akshare、yfinance、pandas、requests、mcp、pymupdf 等）
 
 ## Skill 使用
 
@@ -185,7 +185,7 @@
 - **工具使用**：优先使用 `tools/` 下的共享验证工具，无需 `cd` 到子目录
 - **报告输出**：输出到 `reports/`（工作区根目录）
 - **技能修改**：修改 `.trae/skills/` 下的技能文件即可生效，无需额外同步脚本
-- **配置文件**：`.env` 存放 API 密钥与工具参数（如 `FX_MAX_RECORDS_HARD_LIMIT`、`STOCK_CACHE_TTL_DAYS`、`ANYSEARCH_API_KEY`、`VOLC_AK/SK`、`EXA_API_KEY` 等），工具启动时自动加载；新增配置项同步写入 `.env.example`
+- **配置文件**：`.env` 存放 API 密钥与工具参数（如 `FX_MAX_RECORDS_HARD_LIMIT`、`STOCK_CACHE_TTL_DAYS`、`ANYSEARCH_API_KEY`、`VOLC_AK/SK`、`EXA_API_KEY` 等），工具启动时自动加载；新增配置项同步写入 `.env.example`。PDF 提取相关键：`MINERU_API_KEY`（云端 VLM 鉴权）、`MINERU_API_URL`（默认 `https://mineru.net/api/v4`）、`PDF_EXTRACT_ENGINE`（`auto`/`mineru`/`local`）、`PDF_EXTRACT_UPLOAD_ACK`（数据外发确认，未置 true 时 `auto` 降级本地）
 - **数据缓存**：三市场财务数据、A股代码/行业、板块截面均落地 `data/` 目录（TTL 内免网络调用，过期自动刷新，失败降级旧缓存 hit→refresh→stale）
 - **东财闸门（并发前置）**：并行启动多个子代理前先跑 `python tools/common/em_gate.py status`，读 `data.allowed` / `data.circuit`；`allowed=false` 或 `circuit=open` 时改串行或延后盘后。工具被闸门拒绝时统一输出 `success=false` + `meta.gate` + 可执行 `fallback_cmd`，不得伪造成功数据（详见 [AKShare东方财富反爬限流改进方案](docs/dev_docs/AKShare东方财富反爬限流改进方案.md) §3.3~§3.4）
 - **推送前**：询问用户是否需要推送到 GitHub；推送前务必 `git pull --rebase`
@@ -256,7 +256,7 @@
 | `tools/common/terminal_value.py` | 长期折现估值（十年尺度：终值PE、十倍IRR、r/ROIC/g三输入、三条硬约束audit） | `python tools/common/terminal_value.py audit --currency CNY --r 0.08 --roic 0.20 --g 0.005,0.02,0.03` |
 | `tools/common/fx_rate.py`         | 国际主要货币汇率（Akshare 优先，yfinance 回退） | `python tools/common/fx_rate.py --code USDCNY`                   |
 | `tools/common/commodity_price.py` | 大宗商品价格（Akshare 优先，yfinance 回退）     | `python tools/common/commodity_price.py --code cu,GC,CL`         |
-| `tools/common/pdf_extract.py`     | PDF文字与表格提取（pdf-inspector，自动乱码检测 + OCR 回退） | `python tools/common/pdf_extract.py markdown report.pdf` |
+| `tools/common/pdf_extract.py`     | PDF 结构化提取（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR，不导出图片） | `python tools/common/pdf_extract.py extract report.pdf` |
 | `tools/common/annual_report_parser.py` | 年报 Markdown 定向抽取（员工/研发/收入分部/新品/供应链风险等6类字段） | `python tools/common/annual_report_parser.py 年报.md --output-json` |
 | `tools/common/momentum.py`        | 动量与技术面纯计算核心（250日SMR/RSI50/MA50/MA200），三市场复用 | 由 `stock_quote --momentum` 调用                              |
 | `tools/common/sector_screen.py`   | A股板块 SMR 截面数据（申万一级行业成分批量，本地缓存） | 由 `stock_quote --auto-peers` 调用                            |

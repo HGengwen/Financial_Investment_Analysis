@@ -29,7 +29,7 @@ python tools/common/annual_report_parser.py {年报md路径}
 python tools/common/annual_report_parser.py {年报md路径} --output-json
 ```
 
-其中 `{年报md路径}` 为 `pdf_extract.py` 输出的 markdown（如 `cninfo_reports/extracted/002709_2025年报.md`）。
+其中 `{年报md路径}` 为 `pdf_extract.py` 输出的 markdown（如 `reports/pdf/002709_2025年报/002709_2025年报.md`）。
 
 ---
 
@@ -57,7 +57,7 @@ python tools/common/annual_report_parser.py {年报md路径} --output-json
 
 ```python
 from tools.common import annual_report_parser
-res = annual_report_parser.parse_markdown_file("cninfo_reports/extracted/002709_2025年报.md")
+res = annual_report_parser.parse_markdown_file("reports/pdf/002709_2025年报/002709_2025年报.md")
 ```
 
 ---

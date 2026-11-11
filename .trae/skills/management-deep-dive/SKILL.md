@@ -516,7 +516,7 @@ AI无法和管理层面对面交流，但可以通过公开渠道的侧面信息
 
 ### PDF文档内容提取（首选 pdf_extract.py）
 
-下载的财报 PDF 提取管理层承诺、战略发言等内容时，**首选** `tools/common/pdf_extract.py`（基于 pdf-inspector 库，能自动还原财务附表与正文排版，支持自动乱码检测 + OCR 回退），返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler 工具集。
+下载的财报 PDF 提取管理层承诺、战略发言等内容时，**首选** `tools/common/pdf_extract.py`（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR），返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler 工具集。
 
 **首选工具**：
 ```bash
@@ -526,8 +526,8 @@ python tools/common/pdf_extract.py detect 601899_2025年报.pdf
 # 提取 Markdown（含表格）并写盘
 python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --save-md --out-dir reports/pdf
 
-# 强制 OCR 提取（适用于 pdf-inspector 提取乱码时，如 Adobe-CNS1 繁体中文 PDF）
-python tools/common/pdf_extract.py text 688235_2025年报.pdf --force-ocr --ocr-langs chi_tra+eng
+# 指定页码提取（先定位目录/关键章节）
+python tools/common/pdf_extract.py text 688235_2025年报.pdf --pages 0-10
 ```
 
 **回退工具（Poppler 工具集，仅当 pdf_extract.py 返回失败时使用）**：
@@ -551,8 +551,8 @@ python tools/common/pdf_extract.py detect 601899_2025年报.pdf
 # 3（首选）：提取 Markdown 并搜索管理层承诺与战略发言
 python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --save-md --out-dir reports/pdf
 
-# 3（OCR 回退）：若 pdf-inspector 提取乱码，也可手动强制 OCR
-python tools/common/pdf_extract.py text 688235_2025年报.pdf --force-ocr --ocr-langs chi_tra+eng
+# 3（指定页码）：章节较多时用 --pages 只解析关键页
+python tools/common/pdf_extract.py text 601899_2025年报.pdf --pages 0-10
 
 # 3回退：若 pdf_extract.py 返回失败，回退 Poppler
 pdftotext -layout 601899_2025年报.pdf 601899_2025年报.txt
@@ -565,7 +565,7 @@ pdftoppm -png -r 300 601899_2025年报.pdf output/page
 
 **注意事项**：
 - 首选 `pdf_extract.py` 提取文字与表格；返回失败时才回退 Poppler（详见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)）
-- A股年报常为扫描版PDF（图像格式），`pdf_extract.py` 会返回 scanned 标志，回退后需使用 `pdftoppm` 渲染为图像或 OCR 处理
+- A股年报常为扫描版PDF（图像格式），`pdf_extract.py` 会返回 scanned 标志，回退后需使用 `pdftoppm` 渲染为图像后人工核对
 - 提取的数据必须与其他来源交叉验证
 - Windows 用户需安装 [Poppler for Windows](http://blog.alivate.com.au/poppler-windows/)
 - 完整使用说明请参考 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)
