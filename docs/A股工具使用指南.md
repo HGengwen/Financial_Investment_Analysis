@@ -49,6 +49,7 @@
 | 工具文件       | 功能                                                | 命令示例                                         |
 | -------------- | --------------------------------------------------- | ------------------------------------------------ |
 | `fx_rate.py` | 国际主要货币汇率获取（Akshare 优先，yfinance 回退） | `python tools/common/fx_rate.py --code USDCNY` |
+| `fx_impact.py` | 个股汇率敏感度计算（相关/beta/情景，纯计算无网络） | 由 `stock_quote.py --fx-impact` 调用 |
 
 ### PDF 文档处理工具
 
@@ -296,6 +297,53 @@ python tools/a_share/stock_quote.py --realtime 300502
 ```
 
 **说明**：实时快照为 news-pulse / mid-news-pulse 股价异动溯源的价格锚点——盘中取实时最新价，收盘后取当日收盘价，休市日用最近交易日收盘价并标注日期。
+
+---
+
+### 7. 外汇汇率影响分析（`--fx-impact`）
+
+> 完整口径、触发条件与解读规范见 [fx-impact.md](../.trae/skills/tools-scripts/fx-impact.md)。
+
+```bash
+# 自动映射货币对（代码白名单 → 行业先验 → 默认 USDCNY）
+python tools/a_share/stock_quote.py --code 601899 --fx-impact
+
+# 手动指定货币对与窗口
+python tools/a_share/stock_quote.py --code 601899 --fx-impact --fx-pairs USDCNY,USDJPY --fx-window 120
+
+# 自定义情景冲击
+python tools/a_share/stock_quote.py --code 601899 --fx-impact --fx-shock -5,-3,3,5
+
+# 关闭自动映射（必须给 --fx-pairs）
+python tools/a_share/stock_quote.py --code 601899 --fx-impact --fx-no-auto-map --fx-pairs USDCNY
+```
+
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| `--fx-pairs` | 自动 | 逗号分隔，须在 `fx_rate.SYMBOL_MAP` 内 |
+| `--fx-window` | `120` | 回归窗口（交易日，60~400），越界裁剪并告警 |
+| `--fx-roll` | `60` | 滚动相关窗口（交易日） |
+| `--fx-shock` | `-5,-3,3,5` | 情景冲击（%），必须 > -100 |
+| `--fx-no-auto-map` | `False` | 关闭行业自动映射 |
+
+输出核心字段：
+
+- `pairs[].beta`：汇率每上行 1%（人民币贬值），股票统计上平均变动（%）；
+- `pairs[].r2`：汇率解释力，`<0.1` 为弱，`≥0.3` 为较强；
+- `pairs[].roll_corr_latest` / `regime_flip`：近端关系是否反转；
+- `pairs[].scenarios`：冲击 → 隐含股价变动（对数口径）；
+- `summary`：一句话中文结论。
+
+解读纪律：
+
+1. `USDCNY` 上行 = 人民币贬值；`beta > 0` 表示人民币贬值时股价统计上上行；
+2. 行业先验只用于解读，**符号一律以实测 beta 为准**；
+3. `R² < 0.1` 时不得表述为"主要驱动"；
+4. 情景表是**统计敏感度**，不是预测，不得写成确定性因果表述；
+5. 商品股需提示汇率与商品价格的共线性。
+
+数据降级：个股走东财→腾讯→新浪，汇率走 Akshare→yfinance；失败返回 `success=false` +
+`fallback_cmd`，不伪造数据；对齐样本 < 60 时该货币对返回 `insufficient_data`。
 
 ---
 

@@ -13,8 +13,8 @@
 #   - 版本号为当前环境实测版本；如需宽松安装可去掉 `==` 版本锁定。
 
 # --- 行情与财务数据获取 ---
-akshare        # A股/港股数据源（stock_equity/stock_info/stock_quote/stock_financial/stock_screen/commodity_price）
-yfinance        # 美股数据源（us_stock、specialized/momentum_backtest、commodity_price 回退）
+akshare>=1.18.64        # A股/港股数据源（stock_equity/stock_info/stock_quote/stock_financial/stock_screen/commodity_price）
+yfinance>=1.7.0        # 美股数据源（us_stock、specialized/momentum_backtest、commodity_price 回退）
 
 # --- 数据处理 ---
 pandas           # 表格数据处理（各行情/财务工具）

@@ -567,6 +567,23 @@ python tools/specialized/governance_data.py research \
 | 适用档位 | GARP 独立档 **1~5 年**（五大师：费雪 / 林奇 / 郑希 / 李进 / 欧奈尔） |
 | 权威口径来源 | 《中长期价值成长（GARP）投资框架》第2步 + 第3步 |
 | 任务编号 | P4-3（口径重构型，骨架来源 `mid-investment-checklist` 关卡式结构） |
-| 版本 | 1.0.0 |
+| 版本 | 1.1.0 |
+| 最近更新 | 2026-11-09（新增「汇率影响分析（--fx-impact）」触发线与禁用边界） |
 | 依赖工具 | `financial_rigor.py`（calc / roic / wacc / incremental-roic）、`governance_data.py`（management / research）、`geo_policy_screen.py`（screen / localize / scan）、`macro_calibrator.py`（stage / calibrate）、三市场 `stock_*` 工具 |
 | 依赖技能 | `garp-geo-policy`、`garp-macro`（已交付）；`garp-management` / `garp-valuation` / `garp-exit` / `garp-portfolio-review` / `garp-industry-research` / `garp-industry-funnel` / `garp-investment-research` / `garp-private-company-research`（声明式引用） |
+
+---
+
+## 汇率影响分析（--fx-impact，条件触发）
+
+仅当满足强触发条件（出口链/美元计价商品/美元负债密集，或海外收入占比 ≥20%，或外币有息负债/总资产 ≥10%）时执行：
+
+```bash
+python tools/a_share/stock_quote.py --code {代码} --fx-impact
+```
+
+不满足时不执行，也不进入常规打分。
+
+**禁用与边界**：一期仅 A 股（港美股禁用）；未上市公司、上市不足 60 个交易日或长期停牌禁用；股价单日涨跌 ≥3% 且当日 USDCNY 变动 ≥0.5% 的异动归因按强触发处理。
+
+口径见 [fx-impact.md](../tools-scripts/fx-impact.md)。

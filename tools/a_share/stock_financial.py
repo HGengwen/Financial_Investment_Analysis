@@ -233,6 +233,15 @@ ADVANCED_SOURCES = {
     "购建固定资产现金": ("get_cash_flow", "购建固定资产"),
     "存货周转天数": ("get_analysis_indicator", "存货周转天数(天)"),
     "应收账款周转天数": ("get_analysis_indicator", "应收账款周转天数(天)"),
+    # 三大报表原始科目：摘要接口 stock_financial_abstract 不含，改从缓存报表取
+    "资产总计": ("get_balance_sheet", "资产总计"),
+    "负债合计": ("get_balance_sheet", "负债合计"),
+    "所有者权益合计": ("get_balance_sheet", "所有者权益(或股东权益)合计"),
+    "货币资金": ("get_balance_sheet", "货币资金"),
+    "利润总额": ("get_income_statement_sina", "利润总额"),
+    "营业利润": ("get_income_statement_sina", "营业利润"),
+    "所得税费用": ("get_income_statement_sina", "所得税费用"),
+    "利息费用": ("get_income_statement_sina", "利息费用"),
 }
 
 _ASR_FUNCS = {}
@@ -351,6 +360,50 @@ def get_advanced_indicators(code: str, names) -> dict:
     return result
 
 
+def _calc_ebit(code: str) -> dict:
+    """按 ``利润总额 + 利息费用`` 计算 EBIT 各期序列。
+
+    Args:
+        code: 6 位股票代码。
+
+    Returns:
+        {报告期: EBIT}；利润总额缺失时返回 {"note": ...}，利息费用缺失的期次跳过。
+    """
+    data = get_advanced_indicators(code, ["利润总额", "利息费用"])
+    profit = data.get("利润总额")
+    interest = data.get("利息费用")
+    if not isinstance(profit, dict) or "note" in profit:
+        return {"note": "利润表未取到利润总额，无法计算 EBIT"}
+    series = {}
+    for period, value in profit.items():
+        if period.startswith("_"):
+            continue
+        inv = interest.get(period) if isinstance(interest, dict) else None
+        if isinstance(value, (int, float)) and isinstance(inv, (int, float)):
+            series[period] = round(float(value) + float(inv), 4)
+    return series or {"note": "利润表缺少利息费用，无法计算 EBIT"}
+
+
+def _resolve_report_indicator(code: str, name: str) -> dict:
+    """摘要接口未命中时回退到报表科目（含 EBIT 计算）。
+
+    Args:
+        code: 6 位股票代码。
+        name: 指标/科目名（如 ``资产总计``、``EBIT``）。
+
+    Returns:
+        {报告期: 值}；无法取到时返回 {"note": ...}，不伪造数据。
+    """
+    if name.upper() == "EBIT":
+        return _calc_ebit(code)
+    adv = get_advanced_indicators(code, [name])
+    adv.pop("_cache", None)
+    value = adv.get(name)
+    if value is None:
+        return {"note": f"未找到指标: {name}"}
+    return value
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -446,7 +499,8 @@ def main():
                             result[name] = parsed[key]
                             break
                     else:
-                        result[name] = {"note": f"未找到指标: {name}"}
+                        # 摘要接口无此指标 → 回退报表科目（资产负债表/利润表，含 EBIT 计算）
+                        result[name] = _resolve_report_indicator(code, name)
 
             output = {
                 "success": True,

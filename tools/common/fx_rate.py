@@ -120,6 +120,13 @@ _FX_DEFAULT_HARD_LIMIT = 50
 MAX_RECORDS_HARD_LIMIT: int = _parse_int_env(
     "FX_MAX_RECORDS_HARD_LIMIT", _FX_DEFAULT_HARD_LIMIT,
 )
+# 长序列获取硬上限（供 fx_impact 回归分析使用）。
+# 与 fetch_rate 的 50 条上限**物理隔离**：回归需要 120 个以上交易日，
+# 直接放宽旧上限会改变既有 CLI 语义，故单独配置项、单独入口。
+_FX_IMPACT_DEFAULT_MAX_RECORDS = 400
+FX_IMPACT_MAX_RECORDS: int = _parse_int_env(
+    "FX_IMPACT_MAX_RECORDS", _FX_IMPACT_DEFAULT_MAX_RECORDS,
+)
 # 批量获取最大货币对数量
 MAX_BATCH_SIZE = 5
 # 批量获取时货币对之间的最小间隔（秒）
@@ -406,6 +413,28 @@ def _default_akshare_call(ak_symbol: str) -> pd.DataFrame:
     _RATE_LIMITER.wait(covered_by_gate=True)
     return _call_with_retry(
         lambda: _eastmoney_hist_small(ak_symbol), "akshare", ak_symbol
+    )
+
+
+def _default_akshare_call_lmt(
+    ak_symbol: str, lmt: int = _SMALL_LMT
+) -> pd.DataFrame:
+    """Akshare 主数据源长序列调用实现（可指定拉取条数）。
+
+    与 ``_default_akshare_call`` 的唯一差别是 ``lmt`` 可配置：回归分析需要
+    120 个以上交易日，固定 10 条的极小请求无法满足。请求仍只取日期与收盘价
+    两个字段，单条响应体积极小，并沿用闸门节流与退避重试。
+
+    Args:
+        ak_symbol: Akshare 外汇代码，例如 "USDCNH"。
+        lmt: 拉取的最近日线条数，默认 ``_SMALL_LMT``。
+
+    Returns:
+        原始 DataFrame（最近 ``lmt`` 条日线）。
+    """
+    _RATE_LIMITER.wait(covered_by_gate=True)
+    return _call_with_retry(
+        lambda: _eastmoney_hist_small(ak_symbol, lmt=lmt), "akshare", ak_symbol
     )
 
 
@@ -794,6 +823,81 @@ def fetch_rate(
     result = fetcher.fetch(symbol, start, end)
     if result.success and result.data is not None:
         result.data = _enforce_max_records(result.data, max_records)
+    return result
+
+
+
+def _validate_series_max_records(max_records: int) -> int:
+    """校验长序列获取的条数上限（不受 ``fetch_rate`` 的 50 条硬上限约束）。
+
+    Args:
+        max_records: 请求的最大记录数。
+
+    Returns:
+        规范化后的条数（1 ~ ``FX_IMPACT_MAX_RECORDS``）。
+
+    Raises:
+        ValueError: 类型非法或小于 1。
+    """
+    if not isinstance(max_records, int) or isinstance(max_records, bool):
+        raise ValueError(f"max_records 必须为整数，当前: {max_records!r}")
+    if max_records < 1:
+        raise ValueError(f"max_records 必须 >= 1，当前: {max_records}")
+    if max_records > FX_IMPACT_MAX_RECORDS:
+        logger.warning(
+            "[fetch_rate_series] 请求 %d 条超过长序列硬上限 %d"
+            "（由 .env FX_IMPACT_MAX_RECORDS 配置），已自动裁剪",
+            max_records, FX_IMPACT_MAX_RECORDS,
+        )
+        return FX_IMPACT_MAX_RECORDS
+    return max_records
+
+
+def fetch_rate_series(
+    symbol: str,
+    start_date: str,
+    end_date: str,
+    max_records: int = FX_IMPACT_MAX_RECORDS,
+) -> FetchResult:
+    """获取用于回归分析的外汇历史长序列（独立于 ``fetch_rate`` 的配额）。
+
+    与 ``fetch_rate`` 的差异：
+
+    - 不受 ``FX_MAX_RECORDS_HARD_LIMIT``（默认 50）约束，改用
+      ``FX_IMPACT_MAX_RECORDS``（默认 400）；
+    - Akshare 主路径按 ``max_records`` 指定 ``lmt``，而非固定 10 条；
+    - 必须显式传入起止日期，不做「近 14 天」默认，避免被误用为快照接口。
+
+    Args:
+        symbol: 统一货币对符号，例如 "USDCNY"。
+        start_date: 起始日期 "YYYY-MM-DD"。
+        end_date: 结束日期 "YYYY-MM-DD"。
+        max_records: 最大返回记录数，默认 400；超过长序列硬上限自动裁剪。
+
+    Returns:
+        ``FetchResult`` 对象；失败时 ``success=False`` 并带 ``error``。
+
+    Raises:
+        ValueError: ``max_records`` 类型非法或小于 1。
+    """
+    effective = _validate_series_max_records(max_records)
+    if symbol not in SYMBOL_MAP:
+        return FetchResult(
+            symbol=symbol,
+            source="none",
+            success=False,
+            error=f"不支持的货币对符号: {symbol}，请在 SYMBOL_MAP 中添加",
+        )
+
+    # 注入可指定条数的 Akshare 调用；yfinance 回退沿用默认实现
+    fetcher = FXFetcher(
+        akshare_call=lambda ak_symbol: _default_akshare_call_lmt(
+            ak_symbol, effective
+        ),
+    )
+    result = fetcher.fetch(symbol, start_date, end_date)
+    if result.success and result.data is not None:
+        result.data = _enforce_max_records(result.data, effective)
     return result
 
 

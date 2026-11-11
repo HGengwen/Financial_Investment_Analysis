@@ -329,7 +329,21 @@ def three_scenario_valuation(current_price, current_eps, shares_billion,
                              growth_optimistic, growth_neutral, growth_pessimistic,
                              pe_optimistic, pe_neutral, pe_pessimistic,
                              years=3, currency=""):
-    """Calculate three-scenario target prices with exact arithmetic."""
+    """Calculate three-scenario target prices with exact arithmetic.
+
+    Raises:
+        ValueError: 任一情景年增速超出小数口径（|g| > 1.0）时抛出，用于拦截
+            把百分数（如 20）当小数（0.20）传入、导致目标价被放大 100 倍的输入陷阱。
+    """
+    for label, g in (("乐观", growth_optimistic), ("中性", growth_neutral),
+                     ("悲观", growth_pessimistic)):
+        if isinstance(g, bool) or not isinstance(g, (int, float)):
+            raise ValueError(f"{label}情景年增速须为数值：{g!r}")
+        if abs(float(g)) > 1.0:
+            raise ValueError(
+                f"{label}情景年增速 {g} 超出小数口径上限 |g| ≤ 1.0；"
+                f"--growth 须传小数（15% 写 0.15，不要写 15）"
+            )
     print("=" * 60)
     print("三情景估值模型 (Three-Scenario Valuation)")
     print("=" * 60)
@@ -1825,11 +1839,15 @@ Examples:
     elif args.command == "calc":
         exact_calc(args.expr)
     elif args.command == "three-scenario":
-        three_scenario_valuation(
-            args.price, args.eps, args.shares,
-            args.growth[0], args.growth[1], args.growth[2],
-            args.pe[0], args.pe[1], args.pe[2],
-            args.years, args.currency)
+        try:
+            three_scenario_valuation(
+                args.price, args.eps, args.shares,
+                args.growth[0], args.growth[1], args.growth[2],
+                args.pe[0], args.pe[1], args.pe[2],
+                args.years, args.currency)
+        except ValueError as exc:
+            print(f"错误：{exc}", file=sys.stderr)
+            sys.exit(2)
     elif args.command == "peg":
         peg_ratio(args.pe, args.growth)
     elif args.command == "ps-g":

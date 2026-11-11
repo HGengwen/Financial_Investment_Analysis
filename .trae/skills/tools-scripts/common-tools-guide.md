@@ -14,7 +14,7 @@ disable-model-invocation: true
 
 | 技能文件 | 职责 | 核心工具 |
 |---------|------|---------|
-| [a-share-data.md](./a-share-data.md) | A股数据获取 | `stock_info.py`（含 `--profile`）、`stock_financial.py`（含 `--advanced`）、`stock_quote.py`（含 `--realtime`/`--momentum`/`--auto-peers`）、`stock_screen.py`、`stock_equity.py` |
+| [a-share-data.md](./a-share-data.md) | A股数据获取 | `stock_info.py`（含 `--profile`）、`stock_financial.py`（含 `--advanced`）、`stock_quote.py`（含 `--realtime`/`--momentum`/`--auto-peers`/`--fx-impact`）、`stock_screen.py`、`stock_equity.py` |
 | [hk-share-data.md](./hk-share-data.md) | 港股数据获取 | `stock_financial.py`（含 `--advanced`）、`stock_quote.py`（含 `--realtime`/`--momentum`，动量含 `ATR(14)`）、`stock_screen.py` |
 | [financial-calc.md](./financial-calc.md) | 财务计算与验证 | `financial_rigor.py`（市值验算、交叉验证、估值验算、三情景估值、五维估值 peg/ps-g/pe-percentile/implied-growth、GARP 计算核心 roic/incremental-roic/wacc/rule-of-40/ev-sales/adjusted-peg/dcf） |
 | [terminal-value.md](./terminal-value.md) | 长期折现估值（十年尺度） | `terminal_value.py`（终值PE、十年IRR、三条硬约束 audit：C1 r/g 同币种、C2 r−g≥5pct、C3 离散风险不得进 r/β） |
@@ -29,7 +29,7 @@ disable-model-invocation: true
 | [garp-geo-policy-tools.md](./garp-geo-policy-tools.md) | 政策-资本-地缘矩阵与国产化率四档（GARP 第0步/第1步） | `geo_policy_screen.py`（screen/localize/examples/scan 四子命令：三维矩阵六行判定+赛道两分法、国产化率四档、半导体示例、实时来源快照） |
 | [garp-governance-tools.md](./garp-governance-tools.md) | 治理数据评分（GARP 管理层/科研/ESG 折价） | `governance_data.py`（management/research/esg 三子命令：管理层 20 分制、科研转化 20 分制、ESG 三通道折价） |
 | [garp-valuation-tools.md](./garp-valuation-tools.md) | GARP 估值计算核心（消费视角） | `financial_rigor.py` 7 个 GARP 估值子命令（roic / incremental-roic / wacc / rule-of-40 / ev-sales / adjusted-peg / dcf）：公司类型五分→主锚编排映射、输出字段、量纲三档、实测已知坑；算法权威登记见 [financial-calc.md](./financial-calc.md) |
-| 汇率获取（详见 [A股工具使用指南](../A股工具使用指南.md)） | 国际货币汇率获取 | `fx_rate.py`（Akshare 优先，yfinance 回退，19 个货币对，限流保护） |
+| 汇率获取与影响分析 | 国际货币汇率获取 + 个股汇率敏感度 | `fx_rate.py`（快照 + `fetch_rate_series` 长序列）、`fx_impact.py`（相关/beta/滚动/情景），口径见 [fx-impact.md](./fx-impact.md) |
 
 > **trend-tech-screen 工具链**：本索引中的 `financial-calc`（新命令）、`a-share-data`/`hk-share-data`（扩展科目/动量/画像）、`annual-report-parser`、`in-research-scan`（在研项目 R8 数据源）、`trend-tech-screen` 构成景气趋势筛选技能的全量数据与计算支撑，详见 [trend-tech-screen.md](./trend-tech-screen.md)。
 
@@ -105,7 +105,7 @@ disable-model-invocation: true
 
 ## 版本信息
 
-- **版本**：2.6.1（2026-09-19 收口订正：E / A 类缺陷指针 8 处就地订正——P23-E1 / P23-A4 回改为**已修复**完成态，P23-D4 / D9 / D10 / B3 明确标注**未修复**（P5-2 转办不修）；2.6.0 为 P4-23 补 `garp-valuation-tools.md` 索引行与「GARP 已知缺口与降级路径」节）
+- **版本**：2.7.0（2026-11-09 新增「汇率获取与影响分析」索引行、`stock_quote.py --fx-impact` 能力登记与 `fx-impact.md` 单一事实源链接；2.6.1 为 2026-09-19 收口订正：E / A 类缺陷指针 8 处就地订正——P23-E1 / P23-A4 回改为**已修复**完成态，P23-D4 / D9 / D10 / B3 明确标注**未修复**（P5-2 转办不修）；2.6.0 为 P4-23 补 `garp-valuation-tools.md` 索引行与「GARP 已知缺口与降级路径」节）
 - **创建日期**：2026-07-31
-- **更新日期**：2026-09-19
+- **最近更新**：2026-11-09（新增「汇率影响分析（--fx-impact）」索引与能力登记）
 - **维护状态**：活跃维护

@@ -1031,6 +1031,18 @@ def cmd_management(args: argparse.Namespace) -> int:
         print(f"错误：{exc}")
         return 1
 
+    if getattr(args, "code", None):
+        # 仅回显标的与取证提示；本工具不检索、不判定事实（见模块文档「关键边界」）
+        result["input_hint"] = {
+            "code": args.code,
+            "retrieval": False,
+            "note": "本工具不检索、不判定事实；未显式传入的评分项一律按缺省值处理，"
+                    "缺省≠合规，须人工或公告取证后补齐。",
+            "example": "python tools/specialized/governance_data.py management "
+                       f"--code {args.code} --fulfillment-rate <0~100> "
+                       "--dividend-payout-ratio <0~100> --financing 优/中/差",
+        }
+
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
@@ -1251,6 +1263,9 @@ def main() -> int:
     # 时效。
     mp.add_argument("--as-of", default=None,
                     help="评分数据截止日期（可选，仅透传）")
+    mp.add_argument("--code", default=None,
+                    help="标的代码（仅作标识回显，不触发取数：本工具不检索事实，"
+                         "评分项须逐项传参）")
 
     rp = sub.add_parser(
         "research", help="单次科研转化评分（8+8+4，输出 JSON，无诚信否决）")

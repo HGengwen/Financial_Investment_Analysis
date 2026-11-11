@@ -44,6 +44,21 @@ try:
 except ImportError:  # source_router 缺失时退化为「仅东财单源」，工具仍可取数
     source_router = None
 
+try:
+    from tools.common import fx_impact as _fx_impact
+except ImportError:  # fx_impact 缺失时 --fx-impact 不可用，其余命令不受影响
+    _fx_impact = None
+
+try:
+    from tools.common import fx_rate as _fx_rate
+except ImportError:  # fx_rate 缺失时 --fx-impact 不可用，其余命令不受影响
+    _fx_rate = None
+
+try:
+    from tools.common import a_stock_cache as _a_stock_cache
+except ImportError:  # 行业缓存缺失时无法自动映射，回退默认货币对
+    _a_stock_cache = None
+
 # ---------------------------------------------------------------------------
 # 东财请求闸门（方案 §4 #3）：装载 host 过滤 hook，业务逻辑零改写
 # ---------------------------------------------------------------------------
@@ -56,6 +71,10 @@ except ImportError:  # 闸门模块缺失时降级为不装载，工具仍可正
 # 闸门拒绝时的替代命令（方案 §3.4：降级必须自带可执行的替代命令）。
 # ``{symbol}`` 由 em_gate 从命令行参数解析后替换，解析不到时替换为 <代码>。
 _FALLBACK_CMD = "python tools/a_share/stock_quote.py --code {symbol} --source sina"
+
+#: --fx-impact 的取数回看天数（自然日）。
+#: 需覆盖 120 个交易日并留足缓冲；汇率与 A 股交易日不完全重合，故取 550 天。
+_FX_LOOKBACK_DAYS = 550
 
 
 def _install_em_gate() -> None:
@@ -439,6 +458,222 @@ def cmd_momentum(code, peers, auto_peers=False):
         sys.exit(1)
 
 
+def _parse_shocks(raw: str) -> tuple:
+    """解析 --fx-shock 的百分比列表。
+
+    Args:
+        raw: 逗号分隔的冲击幅度，例如 "-5,-3,3,5"。
+
+    Returns:
+        浮点数元组。
+
+    Raises:
+        ValueError: 格式非法或为空。
+    """
+    try:
+        values = tuple(float(x.strip()) for x in raw.split(",") if x.strip())
+    except ValueError as exc:
+        raise ValueError(f"--fx-shock 格式错误: {raw}") from exc
+    if not values:
+        raise ValueError("--fx-shock 不能为空")
+    if any(value <= -100.0 for value in values):
+        raise ValueError("冲击幅度必须大于 -100%（对数口径要求 1+s > 0）")
+    return values
+
+
+def _fetch_stock_rows_for_fx(code: str, start: str, end: str) -> tuple:
+    """按东财 → 腾讯 → 新浪顺序获取前复权日线。
+
+    Args:
+        code: 6 位 A 股代码。
+        start: 起始日期 YYYYMMDD。
+        end: 结束日期 YYYYMMDD。
+
+    Returns:
+        ``(records, source_name)``。
+
+    Raises:
+        RuntimeError: 三个数据源均无有效数据。
+    """
+    errors = []
+    for name, fetcher in (
+        ("eastmoney", get_quote_eastmoney),
+        ("tencent", get_quote_tencent),
+        ("sina", get_quote_sina),
+    ):
+        try:
+            result = fetcher(code, start, end, "qfq")
+            records = result.get("records") or []
+            if records:
+                return records, name
+            errors.append(f"{name}: 空数据")
+        except Exception as exc:  # 单源失败继续回退
+            errors.append(f"{name}: {exc}")
+    raise RuntimeError("个股日线获取失败（东财/腾讯/新浪均无数据）: " + "; ".join(errors))
+
+
+def _lookup_name_industry(code: str) -> tuple:
+    """从本地行业缓存读取名称与行业（失败不阻断主流程）。
+
+    Args:
+        code: 6 位 A 股代码。
+
+    Returns:
+        ``(name, industry)``，取不到时为 ``(None, None)``。
+    """
+    if _a_stock_cache is None:
+        return None, None
+    try:
+        record = _a_stock_cache.get_industry_map().get(code, {})
+        return record.get("name") or None, record.get("industry") or None
+    except Exception:  # 缓存刷新失败时按未知行业处理
+        return None, None
+
+
+def cmd_fx_impact(
+    code: str,
+    pairs,
+    window: int,
+    roll: int,
+    shocks: tuple,
+    auto_map: bool,
+) -> None:
+    """--fx-impact: 计算个股行情对外汇波动的统计敏感度。
+
+    Args:
+        code: 6 位 A 股代码。
+        pairs: 手动指定的货币对列表（None 表示自动映射）。
+        window: 回归窗口（交易日）。
+        roll: 滚动相关窗口（交易日）。
+        shocks: 情景冲击百分比元组。
+        auto_map: 是否启用行业自动映射。
+    """
+    meta_base = {
+        "tool": "stock_quote",
+        "command": "fx_impact",
+        "code": code,
+        "market": "a_share",
+    }
+
+    if _fx_impact is None or _fx_rate is None:
+        print(json.dumps({
+            "success": False,
+            "error": "fx_impact / fx_rate 模块不可用，无法执行汇率影响分析",
+            "meta": {**meta_base, "timestamp": datetime.now().isoformat()},
+        }, ensure_ascii=False), file=sys.stderr)
+        sys.exit(1)
+
+    name, industry = _lookup_name_industry(code)
+    try:
+        exposure = _fx_impact.resolve_exposure(
+            code, industry=industry, pairs=pairs, auto_map=auto_map
+        )
+    except ValueError as exc:
+        print(json.dumps({
+            "success": False,
+            "error": str(exc),
+            "meta": {**meta_base, "timestamp": datetime.now().isoformat()},
+        }, ensure_ascii=False), file=sys.stderr)
+        sys.exit(1)
+
+    end_dt = datetime.now()
+    start_dt = end_dt - timedelta(days=_FX_LOOKBACK_DAYS)
+    start_compact = start_dt.strftime("%Y%m%d")
+    start_iso = start_dt.strftime("%Y-%m-%d")
+    end_iso = end_dt.strftime("%Y-%m-%d")
+
+    try:
+        stock_rows, stock_source = _fetch_stock_rows_for_fx(
+            code, start_compact, end_dt.strftime("%Y%m%d")
+        )
+    except Exception as exc:
+        print(json.dumps({
+            "success": False,
+            "error": str(exc),
+            "fallback_cmd": _FALLBACK_CMD.format(symbol=code),
+            "meta": {**meta_base, "timestamp": datetime.now().isoformat()},
+        }, ensure_ascii=False), file=sys.stderr)
+        sys.exit(1)
+
+    fx_series = {}
+    fx_sources = {}
+    fx_failures = []
+    for pair in exposure["pairs"]:
+        try:
+            result = _fx_rate.fetch_rate_series(
+                pair, start_iso, end_iso, max_records=_fx_rate.FX_IMPACT_MAX_RECORDS
+            )
+        except Exception as exc:  # 单货币对失败不影响其他货币对
+            fx_failures.append(f"{pair}: {exc}")
+            continue
+        if result.success and result.data is not None and not result.data.empty:
+            fx_series[pair] = result.data
+            fx_sources[pair] = result.source
+        else:
+            fx_failures.append(f"{pair}: {result.error or '空数据'}")
+
+    if not fx_series:
+        print(json.dumps({
+            "success": False,
+            "error": "汇率长序列获取失败",
+            "detail": "; ".join(fx_failures),
+            "fallback_cmd": f"python tools/common/fx_rate.py --code {exposure['pairs'][0]}",
+            "meta": {**meta_base, "timestamp": datetime.now().isoformat()},
+        }, ensure_ascii=False), file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        computed = _fx_impact.compute_fx_impact(
+            stock_rows,
+            fx_series,
+            window=window,
+            roll_window=roll,
+            shocks_pct=shocks,
+        )
+    except Exception as exc:
+        print(json.dumps({
+            "success": False,
+            "error": f"汇率敏感度计算失败: {exc}",
+            "detail": traceback.format_exc(),
+            "meta": {**meta_base, "timestamp": datetime.now().isoformat()},
+        }, ensure_ascii=False), file=sys.stderr)
+        sys.exit(1)
+
+    # 回填先验方向：先验仅用于解读，符号以实测 beta 为准
+    for item in computed["pairs"]:
+        item["prior_direction"] = exposure["priors"].get(item["pair"], "unknown")
+
+    if fx_failures:
+        computed["warnings"].extend(f"汇率取数失败 {item}" for item in fx_failures)
+
+    data = {
+        "code": code,
+        "name": name,
+        "market": "a_share",
+        "industry": industry,
+        "exposure_basis": exposure["basis"],
+        "quote_currency": "CNY",
+        **computed,
+        "note": exposure["note"],
+    }
+
+    output = {
+        "success": True,
+        "data": data,
+        "meta": {
+            **meta_base,
+            "adjust": "qfq",
+            "stock_source": stock_source,
+            "fx_sources": fx_sources,
+            "start_date": start_iso,
+            "end_date": end_iso,
+            "timestamp": datetime.now().isoformat(),
+            "disclaimer": "本结果为统计敏感度分析，不构成因果推断或投资建议",
+        },
+    }
+    print(json.dumps(output, ensure_ascii=False, default=str))
+
+
 # ---------------------------------------------------------------------------
 # A 股指数行情（--index）
 # ---------------------------------------------------------------------------
@@ -634,8 +869,50 @@ def main():
     parser.add_argument("--auto-peers", action="store_true",
                         help="自动生成 SMR 板块截面：经行业缓存取同行业成分，"
                              "批量拉取其 250 日涨幅作为 --peers（优于手动传参）")
+    parser.add_argument("--fx-impact", action="store_true",
+                        help="汇率影响分析：计算个股对外汇波动的相关/beta/情景敏感度")
+    parser.add_argument("--fx-pairs", type=str, default=None, metavar="PAIRS",
+                        help="手动指定货币对（逗号分隔，如 USDCNY,USDJPY）；"
+                             "不指定时按代码白名单→行业先验→默认 USDCNY 自动映射")
+    parser.add_argument("--fx-window", type=int, default=120, metavar="N",
+                        help="汇率回归窗口（交易日，60~400，默认 120）")
+    parser.add_argument("--fx-roll", type=int, default=60, metavar="N",
+                        help="滚动相关窗口（交易日，默认 60）")
+    parser.add_argument("--fx-shock", type=str, default="-5,-3,3,5", metavar="PCTS",
+                        help="情景冲击百分比（逗号分隔，默认 -5,-3,3,5）")
+    parser.add_argument("--fx-no-auto-map", action="store_true",
+                        help="关闭行业自动映射（此时必须用 --fx-pairs 指定货币对）")
 
     args = parser.parse_args()
+
+    if args.fx_impact:
+        if not args.code:
+            parser.print_help()
+            print("\n错误: --fx-impact 需配合 --code 使用", file=sys.stderr)
+            sys.exit(1)
+        try:
+            fx_shocks = _parse_shocks(args.fx_shock)
+        except ValueError as exc:
+            print(json.dumps({
+                "success": False,
+                "error": str(exc),
+                "meta": {"tool": "stock_quote", "command": "fx_impact",
+                         "timestamp": datetime.now().isoformat()},
+            }, ensure_ascii=False), file=sys.stderr)
+            sys.exit(1)
+        fx_pairs = (
+            [p.strip() for p in args.fx_pairs.split(",") if p.strip()]
+            if args.fx_pairs else None
+        )
+        cmd_fx_impact(
+            args.code.zfill(6),
+            fx_pairs,
+            args.fx_window,
+            args.fx_roll,
+            fx_shocks,
+            not args.fx_no_auto_map,
+        )
+        return
 
     if args.momentum:
         if not args.code:

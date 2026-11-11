@@ -391,3 +391,27 @@ python tools/common/financial_rigor.py three-scenario \
 - **管理层深化**：管理层评估部分可深化为 `management-deep-dive` 技能
 - **质量筛选**：研究前可先用 `quality-screen` 技能快速筛选
 - **财报跟踪**：研究后可用 `thesis-tracker` 技能持续跟踪
+
+---
+
+## 汇率影响分析（--fx-impact，条件触发）
+
+仅当满足强触发条件（出口链/美元计价商品/美元负债密集，或海外收入占比 ≥20%，或外币有息负债/总资产 ≥10%）时执行：
+
+```bash
+python tools/a_share/stock_quote.py --code {代码} --fx-impact
+```
+
+不满足时不执行，也不进入常规打分。
+
+**禁用与边界**：一期仅 A 股（港美股禁用）；未上市公司、上市不足 60 个交易日或长期停牌禁用；股价单日涨跌 ≥3% 且当日 USDCNY 变动 ≥0.5% 的异动归因按强触发处理。
+
+口径见 [fx-impact.md](../tools-scripts/fx-impact.md)。
+
+---
+
+## 版本信息
+
+- **版本**：1.0.0（自本版起纳入版本登记）
+- **最近更新**：2026-11-09（新增「汇率影响分析（--fx-impact）」触发线与禁用边界）
+- **维护状态**：活跃维护

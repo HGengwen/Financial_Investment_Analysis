@@ -954,6 +954,85 @@ class CnInfoReportDownloader:
         return self.download_latest_report('annual')
 
 
+def fetch_dividend_history(code: str, limit: int = 8) -> dict:
+    """获取个股分红送配历史与连续性指标。
+
+    Args:
+        code: 6 位股票代码。
+        limit: 输出的最近分红记录条数。
+
+    Returns:
+        dict: ``success/data/meta`` 结构。失败时 ``success=False`` 并附
+        ``error``，不返回伪造数据。
+    """
+    try:
+        df = ak.stock_fhps_detail_em(symbol=code)
+    except Exception as exc:  # noqa: BLE001
+        return {"success": False, "error": f"{type(exc).__name__}: {exc}"}
+    if df is None or df.empty:
+        return {"success": False, "error": "分红接口返回空数据"}
+
+    def _num(value):
+        """NaN/None 统一转为 None，其余转 float。"""
+        return float(value) if pd.notna(value) else None
+
+    df = df.copy()
+    df["报告期"] = pd.to_datetime(df["报告期"], errors="coerce")
+    df = df.dropna(subset=["报告期"]).sort_values("报告期", ascending=False)
+
+    records = []
+    for _, row in df.head(limit).iterrows():
+        dps = _num(row.get("现金分红-现金分红比例"))  # 每 10 股派息（元）
+        eps = _num(row.get("每股收益"))
+        yield_pct = _num(row.get("现金分红-股息率"))
+        ex_date = row.get("除权除息日")
+        records.append({
+            "报告期": row["报告期"].strftime("%Y-%m-%d"),
+            "方案进度": row.get("方案进度"),
+            "每股派息": round(dps / 10, 4) if dps is not None else None,
+            "股息率": round(yield_pct * 100, 2) if yield_pct is not None else None,
+            "每股收益": eps,
+            "股利支付率": round(dps / 10 / eps * 100, 2)
+            if dps is not None and eps not in (None, 0) else None,
+            "除权除息日": ex_date.strftime("%Y-%m-%d") if pd.notna(ex_date) else None,
+        })
+
+    # 连续分红年数：从最近年报期往前逐年检查是否有现金分红
+    annual = df[df["报告期"].dt.month == 12]
+    paid = annual[annual["现金分红-现金分红比例"].fillna(0) > 0]
+    paid_years = set(paid["报告期"].dt.year)
+    years = 0
+    for year in sorted(annual["报告期"].dt.year.unique(), reverse=True):
+        if year not in paid_years:
+            break
+        years += 1
+
+    # 近 3 个年报期平均股利支付率
+    payout = []
+    for _, row in paid.head(3).iterrows():
+        dps, eps = _num(row["现金分红-现金分红比例"]), _num(row["每股收益"])
+        if dps is not None and eps not in (None, 0):
+            payout.append(dps / 10 / eps * 100)
+
+    return {
+        "success": True,
+        "data": {
+            "code": code,
+            "records": records,
+            "continuous_dividend_years": years,
+            "payout_ratio_3y": round(sum(payout) / len(payout), 2) if payout else None,
+            "latest_dividend_yield": next(
+                (r["股息率"] for r in records if r["股息率"] is not None), None),
+        },
+        "meta": {
+            "tool": "stock_equity",
+            "command": "dividend",
+            "source": "eastmoney stock_fhps_detail_em",
+            "timestamp": datetime.now().isoformat(),
+        },
+    }
+
+
 def main():
     """命令行入口函数."""
     _install_em_gate()
@@ -1003,10 +1082,19 @@ def main():
                         help='报告类型：annual-年报, semiannual-半年报, quarterly-季报')
     parser.add_argument('--report-dir', default='./cninfo_reports',
                         help='财报保存目录（默认：./cninfo_reports）')
+    parser.add_argument('--dividend', action='store_true',
+                        help='获取分红送配历史（连续分红年数、近3年平均股利支付率、最新股息率）')
 
     args = parser.parse_args()
 
     try:
+        # 分红送配历史（JSON 输出，供收入投资/股息政策分析）
+        if args.dividend:
+            payload = fetch_dividend_history(args.code)
+            print(json.dumps(payload, indent=2, ensure_ascii=False,
+                             cls=CustomJSONEncoder))
+            return
+
         # 下载财报PDF
         if args.download_report:
             # 获取报告类型中文名称

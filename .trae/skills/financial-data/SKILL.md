@@ -356,3 +356,27 @@ python tools/common/fx_rate.py --code USDCNY --start 2026-07-20 --end 2026-08-01
 | 吉比特       | eastmoney.com（603444）             | cninfo.com.cn                  |
 | Nintendo     | macrotrends.net/stocks/charts/NTDOY | stockanalysis.com/stocks/ntdoy |
 | Capcom       | macrotrends（CCOEY）                | stockanalysis（CCOEY）         |
+
+---
+
+## 汇率影响分析（--fx-impact）
+
+**触发条件**：强触发（必算）——行业属出口链/美元计价商品/美元负债密集，或海外收入占比 ≥20%，或外币有息负债/总资产 ≥10%，或股价单日涨跌 ≥3% 且当日 USDCNY 变动 ≥0.5%。弱触发（可选）——其余行业仅在组合层或异动归因时计算。禁用——未上市公司、上市不足 60 个交易日/长期停牌、港美股（一期）。
+
+**命令**：
+
+```bash
+python tools/a_share/stock_quote.py --code {代码} --fx-impact
+```
+
+**输出要求**：在数据清单中增加「汇率敏感度」项；明确区分 `fx_rate.py` 的跨币种折算与本命令的敏感度分析，二者不得混用。
+
+**口径**：字段定义、解读纪律与局限见 [fx-impact.md](../tools-scripts/fx-impact.md)；本技能不得另立阈值或改写 beta 含义。
+
+---
+
+## 版本信息
+
+- **版本**：1.0.0（自本版起纳入版本登记）
+- **最近更新**：2026-11-09（新增「汇率影响分析（--fx-impact）」触发条件与输出要求）
+- **维护状态**：活跃维护

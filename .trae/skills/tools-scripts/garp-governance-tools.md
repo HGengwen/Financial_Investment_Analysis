@@ -75,6 +75,17 @@ python tools/specialized/governance_data.py management --financial-fraud
 
 **输出（JSON）**：`integrity_veto` / `integrity_veto_reasons` / `total` / `verdict`（重仓/观察/放弃）/ `position_note` / `score_breakdown` / `data_as_of`。三档：`total≥15` 重仓；`10≤total<15` 观察（单只≤5%，不重仓）；`<10` 放弃。
 
+**`--code` 仅作标识回显，不触发取数**（2026-11-09 新增）：
+
+```bash
+# 合法：--code 仅回显标的，评分项仍须逐项传参（本例会因缺少质押率/离职率等必填项而报错）
+python tools/specialized/governance_data.py management --code 601899 --dividend-payout-ratio 22.5
+```
+
+- `--code` 只写入 `input_hint.code`，并在 `input_hint` 中回显 `retrieval: false` 与取证示例；
+- 本工具明示**不检索、不判定事实**（见模块文档「关键边界」），故**不做自动取数**；未显式传入的评分项按缺省处理，**缺省 ≠ 合规**，须人工或公告取证后补齐；
+- 需要自动取值的科目（分红率/质押率/研发强度/ROIC 等）请先用 `stock_equity.py --dividend`、`stock_financial.py --indicator`、`annual_report_parser.py governance` 取证，再显式传入本工具。
+
 ---
 
 ## 子命令二：research —— 科研转化 20 分制（8+8+4，无诚信否决）
@@ -158,6 +169,6 @@ python tools/specialized/governance_data.py esg \
 
 ## 版本信息
 
-- **版本**：1.2.0（P5-2 §4.4 修复 U1：12 处 `help=` 字符串 `%`→`%%` 转义，三子命令 `--help` 恢复正常；撤销 1.1.0 的「已知限制 + 规避形态」登记（P23-E1）；P5-2）
+- **版本**：1.3.0（2026-11-09 补登 `management --code`：仅标识回显 + `input_hint` 取证提示，不做自动取数；1.2.0 为 P5-2 §4.4 修复 U1：12 处 `help=` 字符串 `%`→`%%` 转义）
 - **创建日期**：2026-09-16
-- **更新日期**：2026-09-19
+- **更新日期**：2026-11-09

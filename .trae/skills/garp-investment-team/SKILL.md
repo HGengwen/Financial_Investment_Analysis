@@ -1071,8 +1071,9 @@ reports/中芯国际/中芯国际-garp-investment-team-20260918-v2.md   # 同日
 
 | 项 | 值 |
 | --- | --- |
-| 版本 | **1.0.0** |
+| 版本 | **1.1.0** |
 | 创建日期 | 2026-09-18 |
+| 最近更新 | 2026-11-09（新增「汇率影响分析（--fx-impact）」触发条件与输出要求） |
 | 所属档位 | GARP 独立档（1~5 年，五大师：费雪 / 林奇 / 郑希 / 李进 / 欧奈尔） |
 | 权威依据 | `upgrade1.0/中长期价值成长（GARP）投资框架.md`（第一部分行 11~84 / 0.3 行 163~186 / 第 1 步行 187~216 / 第 2 步行 217~251 / 第 3 步行 252~376 / 第 4 步行 378~440 / 第三部分行 441~539 / 第五部分行 560~749 / 第六部分行 751~813） |
 | 工具基线 | `financial_rigor.py`（17 子命令）/ `governance_data.py` / `geo_policy_screen.py` / `macro_calibrator.py` / `in_research_scan.py` / 三市场 `stock_info.py` / `stock_financial.py` / `stock_quote.py` / `stock_equity.py` / `commodity_price.py` / `fx_rate.py` / `pdf_extract.py` / `annual_report_parser.py` / `report_audit.py`——**零改动、零新增 CLI** |
@@ -1083,3 +1084,19 @@ reports/中芯国际/中芯国际-garp-investment-team-20260918-v2.md   # 同日
 *融合费雪 / 林奇 / 郑希 / 李进 / 欧奈尔五位大师思想 | 五 Agent 并行分析 | 适用于 1~5 年 GARP 独立档团队化研究 | V1.0.0*
 
 > **免责声明**：本技能用于学习与研究，不构成投资建议。
+
+---
+
+## 汇率影响分析（--fx-impact）
+
+**触发条件**：强触发（必算）——行业属出口链/美元计价商品/美元负债密集，或海外收入占比 ≥20%，或外币有息负债/总资产 ≥10%，或股价单日涨跌 ≥3% 且当日 USDCNY 变动 ≥0.5%。弱触发（可选）——其余行业仅在组合层或异动归因时计算。禁用——未上市公司、上市不足 60 个交易日/长期停牌、港美股（一期）。
+
+**命令**：
+
+```bash
+python tools/a_share/stock_quote.py --code {代码} --fx-impact
+```
+
+**输出要求**：指定一个角色负责汇率敞口取数与解读，避免多 Agent 重复调用；Team Lead 综合研判时校验该小节。
+
+**口径**：字段定义、解读纪律与局限见 [fx-impact.md](../tools-scripts/fx-impact.md)；本技能不得另立阈值或改写 beta 含义。
