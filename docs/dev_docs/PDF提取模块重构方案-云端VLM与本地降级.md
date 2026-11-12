@@ -2,8 +2,9 @@
 
 > 对象：`tools/common/pdf_extract.py`
 > 参考实现：`F:\Python_tool\test_code\learning_langchain_example\example38 含复杂表格与图文 PDF 结构化提取测试软件`
-> 状态：**v8 已定稿；P0~P7 全部完成；云端真实链路与 352 页全量分段验收均已通过（§14.6）**
+> 状态：**v9 已定稿；P0~P8 全部完成并验收通过（P8 见 §14.8）**
 > 撰写日期：2026-11-11
+> 修订：v9 —— 新增云端调用失败重试：可配置延迟、最多 3 次、指数退避（§5.1.2 / §7.1 / A7 / P8），2026-11-12
 > 修订：v8 —— 明确分段（`allow_chunking`）与页级重解析（`allow_reparse` / `max_reparse_pages`）**仅云端真实链路生效**，本地降级不读取（§5.1.1 / §7.1 / §14.3）
 > 修订：v7 —— 明确**本地降级路径不做版面精修**（不跨页合并、不块排序），A3 验收仅约束云端路径（§4.2 / §2.2 / §9 / §8.6）
 > 修订：v6 —— 确认 `report_hub.py` 采用方案 A 退场，新增 10.4-D 引用改造清单与 10.9 替代流程，同步调整技能必改/仅核对数量
@@ -69,6 +70,7 @@ pymupdf 渲染整篇 → pytesseract 整篇 OCR
 | A4 | 不输出图形 | Markdown 中无 `![...]()` 图片引用，输出目录中不生成 `assets/`；JSON 中无 `assets_dir` |
 | A5 | 旧命令兼容 | 四个旧子命令的 JSON 顶层结构（`success` / `data` / `meta`）与退出码（0 / 1 / 2）不变 |
 | A6 | 降级可用 | 清空 `MINERU_API_KEY` 后，`--engine auto` 自动走本地引擎并标记 `degraded=true`、`warnings` 说明原因 |
+| A7 | 瞬时故障自愈 | mock 500/429 与轮询 403：3 次指数退避内成功则正常返回；401/400/413/422 不重试；重试耗尽时 `engine=auto` 降级本地、`engine=mineru` 退出码 1（§5.1.2） |
 
 ---
 
@@ -163,7 +165,7 @@ tools/common/pdf_extract_core/             # 新增内部包
 | 配额探测 | `GET /v1/usage` | 提取 `max_pages_per_file` / `max_file_size_bytes` |
 | 创建任务 | `POST /v4/file-urls/batch` | 请求体含 `files[].name/data_id/page_ranges`、`model_version`、`language`（不再传 `is_ocr`） |
 | 上传 | `PUT <预签名地址>` | 不携带 `Authorization`（避免破坏签名） |
-| 轮询 | `GET /v4/extract-results/batch/{batch_id}` | 状态收敛 + 连续失败上限 5 次 |
+| 轮询 | `GET /v4/extract-results/batch/{batch_id}` | 状态收敛；单次请求失败按 §5.1.2 重试，重试耗尽计入连续失败，上限 5 次 |
 | 下载 | `GET <full_zip_url>` | ZIP 内取 `layout.json` → `middle_json.json` → `content_list(_v2).json` 依次回退 |
 
 **要点**
@@ -172,6 +174,7 @@ tools/common/pdf_extract_core/             # 新增内部包
 - `PDF_EXTRACT_UPLOAD_ACK=false` 时拒绝上传（数据外发需显式确认），`--engine auto` 自动降级本地。
 - 单文件上限：参考实测 200 页 / 200 MB；超页数时按章节边界分段（`--allow-chunking`），段间页码偏移由 pipeline 校正。
 - 错误码映射：鉴权 / 配额 / 超限 / 结构异常分别抛出独立异常，CLI 翻译为可执行提示。
+- 瞬时故障（5xx / 429 / 超时 / 轮询 403）按 §5.1.2 指数退避重试，最多 3 次。
 
 ### 5.1.1 分段与页级重解析的适用范围（v8 明确）
 
@@ -185,6 +188,45 @@ tools/common/pdf_extract_core/             # 新增内部包
 | 配置项读取 | 读取并按上述规则执行 | **忽略**：本地引擎代码不引用这三个配置项 |
 
 > 约束：本地引擎（`engines/local.py`）与降级分支（`pipeline.run` 的 `engine == "local"` 分支）不得出现上述配置项的任何读取或分支判断，避免把云端成本带入降级路径。
+
+### 5.1.2 云端调用的失败重试（v9 新增）
+
+适用于云端引擎的**每一次 HTTP 请求**（配额探测、创建任务、上传、轮询单次请求、下载），不做整段或整任务重跑。
+
+**退避公式**
+
+```
+delay(n) = min(base × factor^(n-1), max_delay) × (1 ± jitter)
+```
+
+- `n` 为第 n 次重试（从 1 起），首次调用不等待。
+- 默认 `base=2.0 s`、`factor=2.0`、`max_delay=30.0 s`、`jitter=0.2`（±20% 随机抖动，避免多段并发同时重试）。
+- 默认最多 **3 次重试**（合计 4 次尝试），等待序列约 `2 s → 4 s → 8 s`。
+
+**重试判定**
+
+| 类别 | 处理 | 说明 |
+|---|---|---|
+| 连接失败 / 读超时 / DNS 失败 | 重试 | `requests.ConnectionError`、`Timeout` |
+| HTTP 408、425、429、500、502、503、504 | 重试 | 429 若带 `Retry-After` 且 ≤ `max_delay`，优先采用该值 |
+| 轮询阶段 HTTP 403 | 重试 | 2026-11-11 实测首次 403 后重试成功，判为服务端瞬时鉴权异常（§14.6） |
+| 创建/上传阶段 HTTP 401、403 | **不重试** | 凭证或签名问题，重试无意义 |
+| HTTP 400、404、413、422 | **不重试** | 参数、路径、体积超限、结构异常 |
+| ZIP 缺载荷 / `EngineSchemaError` | **不重试** | 结果结构问题，重试只会重复计费 |
+
+**行为与可观测性**
+
+- 每次重试输出一条 warning：`云端请求失败（阶段=轮询，HTTP 503），2.0 s 后第 1/3 次重试`。
+- `meta.retry_count` 记录累计重试次数，`meta.retries` 记录 `[{"stage","attempt","status","delay_s","error"}]`。
+- 质量报告第 1 章「任务概览」增加"重试次数"与"重试明细（阶段/状态码/等待）"。
+- 重试耗尽：`engine=auto` 走本地降级，`degraded=true`、`degraded_reason="cloud_retry_exhausted"`；`engine=mineru` 抛 `EngineError`，退出码 1，CLI 提示"已重试 3 次仍失败：<阶段/状态码>"。
+- 分段提取时每段独立计数、互不阻塞；某段耗尽后按上述规则整体降级或报错。
+
+**参数来源**
+
+- `.env`：`PDF_EXTRACT_RETRY_MAX_ATTEMPTS`、`PDF_EXTRACT_RETRY_BASE_DELAY_S`、`PDF_EXTRACT_RETRY_MAX_DELAY_S`、`PDF_EXTRACT_RETRY_BACKOFF_FACTOR`、`PDF_EXTRACT_RETRY_JITTER`、`PDF_EXTRACT_RETRY_STATUS_CODES`（§7.1）。
+- CLI 覆盖：`--retry-attempts`、`--retry-base-delay`、`--no-retry`（仅本次运行生效，不写回 `.env`）。
+- 重试只加在云端引擎；本地引擎无网络请求，不读取这些配置（延续 §5.1.1 的隔离原则）。
 
 ### 5.2 本地引擎 `engines/local.py`
 
@@ -228,6 +270,9 @@ tools/common/pdf_extract_core/             # 新增内部包
 | `--ack-upload` | 显式确认上传 | 等价于 `PDF_EXTRACT_UPLOAD_ACK=true`，仅本次生效 |
 | `--bundle` | 输出目录包 | 默认单文件，保持旧路径 |
 | `--quality-report` | 额外输出质量报告 `reports/pdf/{stem}.quality_report.md` | `--bundle` 时自动开启（改写入目录包） |
+| `--retry-attempts` | 覆盖云端重试次数 | 默认取 `PDF_EXTRACT_RETRY_MAX_ATTEMPTS`（3），仅云端生效 |
+| `--retry-base-delay` | 覆盖首次退避基数（秒） | 默认 2.0；仅本次运行生效 |
+| `--no-retry` | 关闭重试 | 等价于 `--retry-attempts 0`，用于快速失败排查 |
 
 ### 6.3 退出码（保持不变）
 
@@ -244,7 +289,7 @@ tools/common/pdf_extract_core/             # 新增内部包
 
 | 子命令 | 新增字段 |
 |---|---|
-| `markdown` / `all` | `engine`、`degraded`、`table_count`、`invalid_tables`、`review_pages`、`garbled_pages`、`quality_report`、`warnings`、`model_version`、`task_id`、`duration_ms` |
+| `markdown` / `all` | `engine`、`degraded`、`table_count`、`invalid_tables`、`review_pages`、`garbled_pages`、`quality_report`、`warnings`、`model_version`、`task_id`、`duration_ms`、`retry_count`、`retries` |
 | `detect` | `engine`、`section_source`、`repeated_lines_count` |
 | `text` | `engine`、`garbled_pages` |
 
@@ -272,6 +317,14 @@ PDF_EXTRACT_TASK_TIMEOUT_S=3600
 PDF_EXTRACT_MAX_PAGES_PER_CHUNK=200
 PDF_EXTRACT_OUTPUT_DIR=reports/pdf
 PDF_EXTRACT_LOG_LEVEL=INFO
+
+# 云端请求失败重试（仅 engine=mineru 生效，见 §5.1.2）
+PDF_EXTRACT_RETRY_MAX_ATTEMPTS=3         # 最多重试次数（不含首次）
+PDF_EXTRACT_RETRY_BASE_DELAY_S=2.0       # 首次退避基数（秒）
+PDF_EXTRACT_RETRY_MAX_DELAY_S=30.0       # 单次等待上限（秒）
+PDF_EXTRACT_RETRY_BACKOFF_FACTOR=2.0     # 指数因子
+PDF_EXTRACT_RETRY_JITTER=0.2             # ±20% 随机抖动
+PDF_EXTRACT_RETRY_STATUS_CODES=408,425,429,500,502,503,504
 
 # ===== P2/P3 预留（云端引擎与重解析落地时启用，P0 不生效）=====
 # PDF_EXTRACT_TIER=standard                # flash / basic / standard / advanced
@@ -352,7 +405,7 @@ beautifulsoup4  # 表格 HTML 解析
 
 ### 8.6 质量报告固定章节
 
-1. 任务概览（文件、页数/体积、引擎/档位、模型版本、降级、任务 ID、耗时、API 基址、限额快照、分段策略）
+1. 任务概览（文件、页数/体积、引擎/档位、模型版本、降级、任务 ID、耗时、API 基址、限额快照、分段策略、重试次数与明细）
 2. 汇总（内容块、表格数、不合格表格、跨页合并表、公式、旋转表格、待复核页、疑似乱码页）
 3. 页面级质量（页、字符数、图片数、表格、空值率、列一致性、路由、说明）
 4. 表格明细（页、行、列、空值率、列一致性、数值占比、合并单元格、判定、原因）
@@ -555,6 +608,7 @@ beautifulsoup4  # 表格 HTML 解析
 | P4 | CLI 兼容层：四个旧子命令字段映射、`extract` / `diagnose` / `usage`、`--bundle` | JSON 契约回归通过 |
 | P5 | 测试：重写 2 个测试文件 + 新增云端 mock 单测 | 全量测试通过 |
 | P6 | 文档同步（按第 10 章清单）：技能 28 个文件（含 `report_hub` 引用改造）→ 三份工具指南与 `CLAUDE.md` → `requirements.txt` / `.env` → 清理孤儿 `report_hub.pyc` | 活跃文件无过时参数、OCR 表述与 `report_hub` 引用 |
+| P8（v9 追加，接 P7） | 云端重试：`engines/mineru_api.py` 的 `_request`（重试循环 + 指数退避 + 抖动 + 阶段化判定）与 `_send`（单次请求）、`config.py` 六个重试配置项、CLI 三个覆盖参数、`meta.retry_*` 与质量报告 | A7 通过：mock 500/429/轮询 403 在 3 次内成功、401 与 422 不重试、耗尽后按引擎策略降级或报错 |
 
 ---
 
@@ -566,6 +620,7 @@ beautifulsoup4  # 表格 HTML 解析
 | **财报外发合规** | 财务原始 PDF 上传第三方 | 代码安全默认 `PDF_EXTRACT_UPLOAD_ACK=false` 硬拦截；本项目 `.env` 已按确认置 `true`，新环境部署时需显式开启或加 `--ack-upload` |
 | 大文件超限（>200 页 / >200 MB） | 云端拒绝 | 预检硬校验 + `--allow-chunking` 按章节边界分段；80 MB / 352 页样本需分 2 段 |
 | 服务端结果结构变更 | 解析失败 | `layout.json` → `middle_json` → `content_list(_v2)` 四级回退；结构异常抛 `EngineSchemaError` |
+| 云端瞬时故障（5xx / 429 / 轮询 403） | 单次失败即降级或报错，浪费已上传的配额 | 指数退避重试最多 3 次（§5.1.2）；403 仅轮询阶段重试，避免掩盖凭证问题 |
 | 云端耗时/成本 | 单份年报数十秒到数分钟 | 支持 `--page-range` 增量解析；本地引擎作为零成本兜底 |
 | 不提取图片导致图表页信息缺失 | 纯图表页只有页级统计 | 质量报告标记 `needs_manual_review`，提示人工查阅原始 PDF |
 | 本地降级仍有乱码 | 降级结果不可直接采信 | `garbled_pages` 明确列出，`degraded=true`；调用方按告警决定是否改用云端（无 OCR 兜底） |
@@ -640,6 +695,7 @@ beautifulsoup4  # 表格 HTML 解析
 | P5 | 完成 | `pytest tests/common -k pdf_extract` → **90 passed**（其中云端 Mock 27 例，其余为本地/Mock 补充用例） |
 | P6 | 完成 | 28 个技能/README、3 份工具指南、`CLAUDE.md`、两份存档声明、`requirements.txt`、孤儿 `report_hub.pyc` 已处理 |
 | P7 | 完成 | v8 补齐：CLI 12 参数、JSON 8 字段、`--quality-report` 写正文、质量报告 9 章节、`preflight.profile_pdf` / `plan_chunks`、章节边界分段、页级重解析、`task_id`、乱码判据 3 口径；本地降级不读分段/重解析配置；**§8.6 缺失字段补齐 + 模块落点对齐 §3.1/§9（见 §14.4）**；**审计补漏：auto 云端失败降级、`EngineSchemaError`（见 §14.5）**；**真实链路验收见 §14.6**；**报告口径修正与同页表格去重见 §14.7** |
+| P8 | 完成 | v9 增补：云端每请求指数退避重试（§5.1.2），`_request` 重试循环 + `_send` 单次请求、6 个环境变量、3 个 CLI 参数、`meta.retry_count` / `meta.retries`、质量报告重试明细；**验收见 §14.8** |
 
 ### 14.1 落地后的接口事实（与正文个别表述的差异）
 
@@ -748,3 +804,17 @@ beautifulsoup4  # 表格 HTML 解析
 | 同页表格去重 | 新增 `merger.deduplicate_tables`：同页且 HTML（忽略空白）或 rows 序列完全相等才剔除，保留首张；`pipeline.run` 在两引擎分支前调用，同步 `PageInfo.table_count` 并写告警「已剔除 N 张同页重复表格」 |
 | 文档同步 | `docs/A股工具使用指南.md` 的报告章节由「五章」更正为「九章」、乱码判据同步为四类现行口径；`.trae/skills/tools-scripts/annual-report-parser.md` 的示例路径由 `cninfo_reports/extracted/` 更正为 `reports/pdf/` |
 | 回归 | `pytest tests/common -k pdf_extract` → **90 passed**；年报 `content_list.json` 重放去重 `56 → 56`（`dropped={}`，p179 两张表数值不同，非重复输出） |
+
+### 14.8 v9 增补：云端指数退避重试（P8，2026-11-12）
+
+| 项 | 落地事实 |
+|---|---|
+| 退避参数 | `Settings` 新增 `retry_max_attempts=3` / `retry_base_delay=2.0` / `retry_max_delay=30.0` / `retry_backoff_factor=2.0` / `retry_jitter=0.2` / `retry_status_codes=(408,425,429,500,502,503,504)`；`retry_delay(n)=min(base×factor^(n-1), max_delay)×(1±jitter)` |
+| 重试范围 | `MineruEngine._request` 拆为「重试循环」+ `_send`（单次请求与传输异常翻译）；配额探测、创建任务、上传、轮询单次请求、下载均经过；**不做整段或整任务重跑** |
+| 重试判定 | 传输层 `EngineTimeoutError` / `EngineNetworkError` 重试；状态码命中 `retry_status_codes` 重试；**轮询阶段 403** 重试（`_POLL_403_ACTIONS`）；429 优先采用 `Retry-After`（受 `max_delay` 约束）；创建/上传 401/403、400/404/413/422、`EngineSchemaError` 不重试 |
+| 耗尽行为 | 异常携带 `retry_exhausted=True` 与 `retries`；429 → `EngineQuotaError`，其余 → `EngineNetworkError`；`pipeline` 降级时透传重试记录并置 `degraded_reason="cloud_retry_exhausted"`；`engine=mineru` 直接报错（退出码 1） |
+| 可观测性 | 每次重试输出 `logging.warning("云端请求失败（阶段=%s，%s），%.1f s 后第 %d/%d 次重试")`；JSON `meta.retry_count` / `meta.retries[{stage,attempt,status,delay_s,error}]`；质量报告第 1 章新增「重试次数」「重试明细」 |
+| 配置入口 | `.env.example` 六个变量；CLI `--retry-attempts` / `--retry-base-delay` / `--no-retry`（后两者与前者的互斥组）；本地引擎不读取任何重试配置（延续 §5.1.1 隔离） |
+| 与轮询保护的关系 | 轮询层「连续失败 5 次」保护保留，与每请求重试并存；原有 Mock 用例显式 `retry_max_attempts=0` 以隔离两层；默认配置下重试等待计入 `poll_timeout` 预算（默认 3600 s，影响可忽略） |
+| 测试 | `pytest tests/common -k pdf_extract` → **101 passed**；新增 11 例覆盖退避序列与上限、5xx 后成功、耗尽标记、401 不重试、轮询 403 与创建 403 区分、429→配额、传输异常重试、CLI 覆盖、JSON 字段、报告明细 |
+| 真实链路 | 未做人为故障注入（无法稳定构造服务端 5xx）；A7 由 Mock 覆盖；轮询 403 的实际依据为 2026-11-11 全量样本首轮 403 后重试成功（§14.6） |

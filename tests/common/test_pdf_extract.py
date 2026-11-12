@@ -15,6 +15,7 @@ from argparse import Namespace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 # 将项目根目录加入 sys.path（动态计算，兼容跨平台）
@@ -952,3 +953,245 @@ def test_detect_garbled_foreign_script() -> None:
 
     plain_english = "Consolidated statement of cash flows for the year ended 31 December 2024"
     assert detect_garbled(plain_english, language="en")[0] is False
+
+
+# ===========================================================================
+# P8：云端请求的指数退避重试（方案 §5.1.2）
+# ===========================================================================
+def _retry_settings(**overrides: object) -> Settings:
+    """构造零等待的重试配置，避免单测真实 sleep。
+
+    Args:
+        **overrides: 需要覆盖的配置字段。
+
+    Returns:
+        退避基数为 0 的 ``Settings``。
+    """
+    base: dict[str, object] = {
+        "retry_max_attempts": 3,
+        "retry_base_delay": 0.0,
+        "retry_max_delay": 0.0,
+        "retry_backoff_factor": 2.0,
+        "retry_jitter": 0.0,
+    }
+    base.update(overrides)
+    return Settings(**base)  # type: ignore[arg-type]
+
+
+class _ScriptedClient:
+    """按脚本返回响应或抛异常的假 HTTP 客户端。"""
+
+    def __init__(self, items: list[object]) -> None:
+        """初始化脚本队列。
+
+        Args:
+            items: ``httpx.Response`` 或待抛异常，按调用顺序消费。
+        """
+        self._items = list(items)
+        self.calls = 0
+
+    def request(self, method: str, url: str, **kwargs: object) -> httpx.Response:
+        """返回脚本中的下一项。
+
+        Args:
+            method: HTTP 方法（忽略）。
+            url: 请求地址（忽略）。
+            **kwargs: 其他请求参数（忽略）。
+
+        Returns:
+            脚本中的响应。
+
+        Raises:
+            AssertionError: 脚本已耗尽。
+            Exception: 脚本中的异常项原样抛出。
+        """
+        self.calls += 1
+        if not self._items:
+            raise AssertionError("请求次数超出脚本")
+        item = self._items.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item  # type: ignore[return-value]
+
+
+def _mineru_engine(settings: Settings, client: _ScriptedClient):
+    """构造已绑定重试上下文的云端引擎。
+
+    Args:
+        settings: 运行配置。
+        client: 假 HTTP 客户端。
+
+    Returns:
+        ``(engine, client)`` 二元组。
+    """
+    from tools.common.pdf_extract_core.engines.mineru_api import MineruEngine
+
+    engine = MineruEngine(client=client)  # type: ignore[arg-type]
+    engine._begin_retry_session(settings)
+    return engine, client
+
+
+def test_retry_delay_is_exponential_and_capped() -> None:
+    """退避应按指数增长，并受单次上限约束。"""
+    settings = Settings(
+        retry_base_delay=2.0,
+        retry_backoff_factor=2.0,
+        retry_max_delay=30.0,
+        retry_jitter=0.0,
+    )
+    assert [settings.retry_delay(n) for n in (1, 2, 3)] == [2.0, 4.0, 8.0]
+
+    capped = Settings(
+        retry_base_delay=20.0,
+        retry_backoff_factor=2.0,
+        retry_max_delay=30.0,
+        retry_jitter=0.0,
+    )
+    assert capped.retry_delay(3) == 30.0
+    assert settings.retry_delay(0) == 0.0
+
+
+def test_mineru_request_retries_5xx_then_succeeds() -> None:
+    """503/502 应重试，第 3 次成功返回并记录两条重试。"""
+    settings = _retry_settings()
+    client = _ScriptedClient([httpx.Response(503), httpx.Response(502), httpx.Response(200)])
+    engine, client = _mineru_engine(settings, client)
+
+    response = engine._request(client, "GET", "https://unit.test/x", action="轮询任务")
+
+    assert response.status_code == 200
+    assert client.calls == 3
+    assert engine.retry_exhausted is False
+    assert [item["status"] for item in engine.retries] == ["503", "502"]
+    assert [item["attempt"] for item in engine.retries] == [1, 2]
+
+
+def test_mineru_request_marks_exhaustion() -> None:
+    """重试耗尽应抛 EngineNetworkError 并携带 retry_exhausted 与记录。"""
+    from tools.common.pdf_extract_core.engines.base import EngineNetworkError
+
+    settings = _retry_settings(retry_max_attempts=2)
+    client = _ScriptedClient([httpx.Response(500)] * 3)
+    engine, client = _mineru_engine(settings, client)
+
+    with pytest.raises(EngineNetworkError) as info:
+        engine._request(client, "GET", "https://unit.test/x", action="创建任务")
+
+    assert client.calls == 3
+    assert info.value.retry_exhausted is True
+    assert len(info.value.retries) == 2
+
+
+def test_mineru_request_does_not_retry_401() -> None:
+    """鉴权失败不重试，直接返回响应交给上层翻译。"""
+    settings = _retry_settings()
+    client = _ScriptedClient([httpx.Response(401)])
+    engine, client = _mineru_engine(settings, client)
+
+    response = engine._request(client, "GET", "https://unit.test/x", action="创建任务")
+
+    assert response.status_code == 401
+    assert client.calls == 1
+    assert engine.retries == []
+
+
+def test_mineru_poll_403_retries_but_create_403_does_not() -> None:
+    """仅轮询阶段 403 视为瞬时异常。"""
+    settings = _retry_settings()
+
+    poll_client = _ScriptedClient([httpx.Response(403), httpx.Response(200)])
+    poll_engine, poll_client = _mineru_engine(settings, poll_client)
+    response = poll_engine._request(
+        poll_client, "GET", "https://unit.test/poll", action="轮询任务"
+    )
+    assert response.status_code == 200
+    assert poll_client.calls == 2
+    assert poll_engine.retries[0]["status"] == "403"
+
+    create_client = _ScriptedClient([httpx.Response(403)])
+    create_engine, create_client = _mineru_engine(settings, create_client)
+    create_response = create_engine._request(
+        create_client, "POST", "https://unit.test/create", action="创建任务"
+    )
+    assert create_response.status_code == 403
+    assert create_client.calls == 1
+    assert create_engine.retries == []
+
+
+def test_mineru_429_exhaustion_maps_to_quota_error() -> None:
+    """429 重试耗尽应归为配额异常，便于 CLI 提示额度问题。"""
+    from tools.common.pdf_extract_core.engines.base import EngineQuotaError
+
+    settings = _retry_settings(retry_max_attempts=1)
+    client = _ScriptedClient([httpx.Response(429), httpx.Response(429)])
+    engine, client = _mineru_engine(settings, client)
+
+    with pytest.raises(EngineQuotaError) as info:
+        engine._request(client, "POST", "https://unit.test/create", action="创建任务")
+
+    assert client.calls == 2
+    assert info.value.retry_exhausted is True
+
+
+def test_mineru_network_error_is_retried() -> None:
+    """连接异常应重试，记录状态码为 ``-``。"""
+    settings = _retry_settings()
+    client = _ScriptedClient([httpx.ConnectError("boom"), httpx.Response(200)])
+    engine, client = _mineru_engine(settings, client)
+
+    response = engine._request(client, "GET", "https://unit.test/x", action="下载结果")
+
+    assert response.status_code == 200
+    assert client.calls == 2
+    assert engine.retries[0]["status"] == "-"
+
+
+def test_settings_from_args_retry_overrides() -> None:
+    """--retry-attempts/--no-retry/--retry-base-delay 应映射到配置。"""
+    with patch.object(tool, "load_settings", return_value=Settings()):
+        no_retry = tool._settings_from_args(Namespace(no_retry=True))
+        limited = tool._settings_from_args(
+            Namespace(retry_attempts=1, retry_base_delay=0.5)
+        )
+
+    assert no_retry.retry_max_attempts == 0
+    assert limited.retry_max_attempts == 1
+    assert limited.retry_base_delay == 0.5
+
+
+def test_build_parser_retry_args() -> None:
+    """CLI 应接受重试参数，且 --retry-attempts 与 --no-retry 互斥。"""
+    parser = tool.build_parser()
+    args = parser.parse_args(
+        ["markdown", "x.pdf", "--retry-attempts", "2", "--retry-base-delay", "0.5"]
+    )
+    assert args.retry_attempts == 2
+    assert args.retry_base_delay == 0.5
+
+    with pytest.raises(SystemExit):
+        parser.parse_args(["markdown", "x.pdf", "--retry-attempts", "2", "--no-retry"])
+
+
+def test_base_data_includes_retry_fields(tmp_path: Path) -> None:
+    """JSON 公共字段应包含 retry_count 与 retries。"""
+    pdf = _dummy_pdf(tmp_path, "s.pdf")
+    data = tool._base_data(_extraction(pdf))
+
+    assert data["retry_count"] == 0
+    assert data["retries"] == []
+
+
+def test_quality_report_lists_retries(tmp_path: Path) -> None:
+    """质量报告第 1 章应展示重试次数与明细。"""
+    from tools.common.pdf_extract_core import build_quality_report
+
+    pdf = _dummy_pdf(tmp_path, "s.pdf")
+    result = _extraction(pdf)
+    result.retries = [
+        {"stage": "轮询任务", "attempt": 1, "status": "503", "delay_s": 2.0, "error": "HTTP 503"}
+    ]
+
+    report = build_quality_report(result, Settings())
+
+    assert "| 重试次数 | 1 |" in report
+    assert "#1 轮询任务 HTTP 503" in report

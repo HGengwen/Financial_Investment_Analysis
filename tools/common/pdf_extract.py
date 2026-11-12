@@ -384,6 +384,12 @@ def _settings_from_args(args: argparse.Namespace) -> Settings:
         overrides["allow_chunking"] = False
     if getattr(args, "no_reparse", False):
         overrides["allow_reparse"] = False
+    if getattr(args, "no_retry", False):
+        overrides["retry_max_attempts"] = 0
+    elif getattr(args, "retry_attempts", None) is not None:
+        overrides["retry_max_attempts"] = max(0, args.retry_attempts)
+    if getattr(args, "retry_base_delay", None) is not None:
+        overrides["retry_base_delay"] = max(0.0, args.retry_base_delay)
     return load_settings().with_overrides(**overrides)
 
 
@@ -470,6 +476,24 @@ def _add_cloud_args(parser: argparse.ArgumentParser) -> None:
         "--no-reparse",
         action="store_true",
         help="关闭页级重解析（仅云端生效）",
+    )
+    retry_group = parser.add_mutually_exclusive_group()
+    retry_group.add_argument(
+        "--retry-attempts",
+        type=int,
+        default=None,
+        help="覆盖云端请求重试次数（仅云端生效，默认取 PDF_EXTRACT_RETRY_MAX_ATTEMPTS）",
+    )
+    retry_group.add_argument(
+        "--no-retry",
+        action="store_true",
+        help="关闭重试（等价 --retry-attempts 0，仅云端生效）",
+    )
+    parser.add_argument(
+        "--retry-base-delay",
+        type=float,
+        default=None,
+        help="覆盖首次退避基数（秒，仅云端生效）",
     )
 
 
@@ -598,6 +622,8 @@ def _base_data(result: ExtractionResult) -> dict[str, Any]:
         "model_version": result.settings_snapshot.get("model_version", ""),
         "task_id": result.task_id,
         "reparse_pages": list(result.reparse_pages),
+        "retry_count": len(result.retries),
+        "retries": list(result.retries),
         "processing_time_ms": result.elapsed_ms,
         "duration_ms": result.elapsed_ms,
     }

@@ -69,6 +69,7 @@ def run(pdf_path: Path, settings: Settings, pages: list[int] | None = None) -> E
     decision = decide(settings)
     profile = _stage_one_profile(decision.engine, pdf_path)
     fallback_reason = ""
+    retry_exhausted = False
     try:
         result = create_engine(decision.engine).extract(
             Path(pdf_path), settings, pages, profile=profile
@@ -78,12 +79,15 @@ def run(pdf_path: Path, settings: Settings, pages: list[int] | None = None) -> E
         if decision.engine != "mineru" or settings.engine != "auto":
             raise
         fallback_reason = f"云端解析失败，已自动降级本地引擎：{exc}"
+        retry_exhausted = getattr(exc, "retry_exhausted", False)
         result = create_engine("local").extract(Path(pdf_path), settings, pages)
         result.doc.warnings.insert(0, fallback_reason)
+        # 重试记录随降级透传，便于质量报告区分"瞬时故障"与"参数错误"
+        result.retries = list(getattr(exc, "retries", []) or [])
 
     if fallback_reason:
         result.degraded = True
-        result.degraded_reason = fallback_reason
+        result.degraded_reason = "cloud_retry_exhausted" if retry_exhausted else fallback_reason
     else:
         result.degraded = decision.degraded
         result.degraded_reason = decision.reason if decision.degraded else ""

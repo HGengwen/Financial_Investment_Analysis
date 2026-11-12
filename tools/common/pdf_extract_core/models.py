@@ -225,6 +225,8 @@ class ExtractionResult:
         task_id: 云端任务 ID（本地引擎为空串）。
         reparse_pages: 页级重解析记录，每项形如
             ``{"page": 0 索引页号, "reason": 说明}``；本地降级恒为空。
+        retries: 云端请求重试记录，每项形如
+            ``{"stage", "attempt", "status", "delay_s", "error"}``；本地引擎为空。
     """
 
     doc: Document
@@ -235,6 +237,7 @@ class ExtractionResult:
     settings_snapshot: dict[str, object] = field(default_factory=dict)
     task_id: str = ""
     reparse_pages: list[dict] = field(default_factory=list)
+    retries: list[dict] = field(default_factory=list)
 
 
 @dataclass(slots=True)

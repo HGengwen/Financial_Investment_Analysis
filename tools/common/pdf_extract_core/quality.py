@@ -360,6 +360,25 @@ def _format_chunks(snapshot: dict[str, object], is_local: bool) -> str:
     return text
 
 
+def _format_retries(records: list[dict]) -> str:
+    """格式化云端重试明细。
+
+    Args:
+        records: 重试记录列表，每项含 stage/attempt/status/delay_s/error。
+
+    Returns:
+        形如 ``#1 轮询任务 HTTP 503 等待 2.0 s`` 的单行文本；无记录时为 ``-``。
+    """
+    if not records:
+        return "-（无重试）"
+    parts = [
+        f"#{item.get('attempt')} {item.get('stage')} HTTP {item.get('status')}"
+        f" 等待 {item.get('delay_s')} s"
+        for item in records
+    ]
+    return "；".join(parts)
+
+
 def build_quality_report(result: ExtractionResult, settings: Settings | None = None) -> str:
     """生成 Markdown 格式的质量报告（9 章节）。
 
@@ -410,6 +429,8 @@ def build_quality_report(result: ExtractionResult, settings: Settings | None = N
         f"| API 基址 | {snapshot.get('base_url') or '-'} |",
         f"| 限额快照 | {_format_limits(snapshot.get('limits'))} |",
         f"| 分段策略 | {_format_chunks(snapshot, is_local)} |",
+        f"| 重试次数 | {len(result.retries)} |",
+        f"| 重试明细 | {_format_retries(result.retries)} |",
         f"| 文档分类 | {doc.pdf_type}{scope_note} |",
         "",
         "## 2. 汇总",

@@ -18,11 +18,22 @@ class EngineError(RuntimeError):
 
     Attributes:
         fallback_cmd: 可供用户直接执行的降级命令片段。
+        retry_exhausted: 是否因重试次数耗尽而失败（仅云端重试路径置真）。
+        retries: 失败前累计的重试记录，供上层降级时透传。
     """
 
-    def __init__(self, message: str, *, fallback_cmd: str | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        fallback_cmd: str | None = None,
+        retry_exhausted: bool = False,
+        retries: list[dict[str, Any]] | None = None,
+    ) -> None:
         super().__init__(message)
         self.fallback_cmd = fallback_cmd
+        self.retry_exhausted = retry_exhausted
+        self.retries = retries or []
 
 
 class EngineUnavailable(EngineError):

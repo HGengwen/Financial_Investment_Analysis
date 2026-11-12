@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+import random
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -66,6 +67,15 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+def _env_int_tuple(name: str, default: tuple[int, ...]) -> tuple[int, ...]:
+    """读取逗号分隔的整数元组，非法项忽略，全空时回退默认值。"""
+    raw = _env_str(name, "")
+    if not raw:
+        return default
+    values = [int(part) for part in (item.strip() for item in raw.split(",")) if part.isdigit()]
+    return tuple(values) or default
+
+
 @dataclass(slots=True)
 class Settings:
     """提取工具的运行配置。
@@ -90,6 +100,12 @@ class Settings:
         allow_chunking: 超单文件页数上限时是否允许分段。
         empty_ratio_threshold: 表格空值率告警阈值。
         col_consistency_threshold: 表格列一致性合格阈值。
+        retry_max_attempts: 云端请求最多重试次数（不含首次，仅云端生效）。
+        retry_base_delay: 首次退避基数（秒）。
+        retry_max_delay: 单次等待上限（秒）。
+        retry_backoff_factor: 指数退避因子。
+        retry_jitter: 退避抖动比例，``0.2`` 表示 ±20%。
+        retry_status_codes: 可重试的 HTTP 状态码集合。
     """
 
     engine: str = "auto"
@@ -111,11 +127,39 @@ class Settings:
     allow_chunking: bool = True
     empty_ratio_threshold: float = 0.30
     col_consistency_threshold: float = 0.80
+    retry_max_attempts: int = 3
+    retry_base_delay: float = 2.0
+    retry_max_delay: float = 30.0
+    retry_backoff_factor: float = 2.0
+    retry_jitter: float = 0.2
+    retry_status_codes: tuple[int, ...] = (408, 425, 429, 500, 502, 503, 504)
 
     @property
     def api_key_configured(self) -> bool:
         """是否已配置 API Key（仅判断非空，不暴露内容）。"""
         return bool(self.api_key)
+
+    def retry_delay(self, attempt: int) -> float:
+        """计算第 ``attempt`` 次重试前的等待秒数。
+
+        采用指数退避 ``base × factor^(attempt-1)``，再按 ``retry_max_delay``
+        截断，最后叠加 ``±retry_jitter`` 的随机抖动，避免多段并发同步重试。
+
+        Args:
+            attempt: 第几次重试（从 1 起；0 或负数返回 0）。
+
+        Returns:
+            等待秒数（非负浮点数）。
+        """
+        if attempt < 1 or self.retry_max_attempts <= 0:
+            return 0.0
+        raw = self.retry_base_delay * (self.retry_backoff_factor ** (attempt - 1))
+        capped = min(max(raw, 0.0), self.retry_max_delay)
+        if self.retry_jitter <= 0 or capped <= 0:
+            return capped
+        low = max(0.0, 1.0 - self.retry_jitter)
+        high = 1.0 + self.retry_jitter
+        return capped * random.uniform(low, high)
 
     @property
     def resolved_model_version(self) -> str:
@@ -172,4 +216,12 @@ def load_settings() -> Settings:
         allow_chunking=_env_bool("PDF_EXTRACT_ALLOW_CHUNKING", True),
         empty_ratio_threshold=_env_float("PDF_EXTRACT_EMPTY_RATIO_THRESHOLD", 0.30),
         col_consistency_threshold=_env_float("PDF_EXTRACT_COL_CONSISTENCY_THRESHOLD", 0.80),
+        retry_max_attempts=max(0, _env_int("PDF_EXTRACT_RETRY_MAX_ATTEMPTS", 3)),
+        retry_base_delay=max(0.0, _env_float("PDF_EXTRACT_RETRY_BASE_DELAY_S", 2.0)),
+        retry_max_delay=max(0.0, _env_float("PDF_EXTRACT_RETRY_MAX_DELAY_S", 30.0)),
+        retry_backoff_factor=max(1.0, _env_float("PDF_EXTRACT_RETRY_BACKOFF_FACTOR", 2.0)),
+        retry_jitter=min(1.0, max(0.0, _env_float("PDF_EXTRACT_RETRY_JITTER", 0.2))),
+        retry_status_codes=_env_int_tuple(
+            "PDF_EXTRACT_RETRY_STATUS_CODES", (408, 425, 429, 500, 502, 503, 504)
+        ),
     )

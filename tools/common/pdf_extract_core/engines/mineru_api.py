@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 import time
 import zipfile
 from pathlib import Path
@@ -52,6 +53,32 @@ class MineruEngine(EngineProtocol):
         """
         self._injected_client = client
         self._usage_cache: dict[str, Any] | None = None
+        self._retry_settings: Settings | None = None
+        self._retries: list[dict[str, Any]] = []
+        self._retry_exhausted = False
+
+    #: 仅轮询阶段的 403 视为服务端瞬时鉴权异常（2026-11-11 实测后重试成功）
+    _POLL_403_ACTIONS = frozenset({"轮询任务"})
+
+    @property
+    def retries(self) -> list[dict[str, Any]]:
+        """本次提取累计的重试记录（副本，供上层透传）。"""
+        return [dict(item) for item in self._retries]
+
+    @property
+    def retry_exhausted(self) -> bool:
+        """最近一次请求是否因重试次数耗尽而失败。"""
+        return self._retry_exhausted
+
+    def _begin_retry_session(self, settings: Settings) -> None:
+        """为一次新的提取重置重试上下文。
+
+        Args:
+            settings: 本次运行配置（决定重试次数与退避参数）。
+        """
+        self._retry_settings = settings
+        self._retries = []
+        self._retry_exhausted = False
 
     # ------------------------------------------------------------------ 公共接口
     def extract(
@@ -88,6 +115,7 @@ class MineruEngine(EngineProtocol):
         if not path.exists():
             raise FileNotFoundError(f"PDF 文件不存在: {path}")
         self._require_ready(settings)
+        self._begin_retry_session(settings)
 
         started = time.perf_counter()
         pdf_bytes = path.read_bytes()
@@ -169,6 +197,7 @@ class MineruEngine(EngineProtocol):
             },
             task_id=",".join(task_ids),
             reparse_pages=reparse_records,
+            retries=self.retries,
         )
 
     def _plan_ranges(
@@ -621,6 +650,8 @@ class MineruEngine(EngineProtocol):
         """
         if self._usage_cache is not None:
             return self._usage_cache
+        if self._retry_settings is None:
+            self._retry_settings = settings
         client, owned = self._make_client(settings)
         try:
             response = self._request(
@@ -663,9 +694,70 @@ class MineruEngine(EngineProtocol):
         auth: bool = True,
         **kwargs: Any,
     ) -> httpx.Response:
-        """发送 HTTP 请求并翻译传输层异常。
+        """发送 HTTP 请求，失败时按指数退避重试。
 
         ``auth=False`` 时走预签名地址，不携带 Authorization 头。
+        重试策略见方案 §5.1.2：最多 ``settings.retry_max_attempts`` 次，
+        等待 ``base × factor^(n-1)``（带抖动、受 ``max_delay`` 约束）。
+
+        Args:
+            client: HTTP 客户端。
+            method: HTTP 方法。
+            url: 绝对地址。
+            action: 用于报错与重试记录的动作描述。
+            auth: 是否携带鉴权头。
+            **kwargs: 传给 httpx 的请求参数。
+
+        Returns:
+            HTTP 响应。
+
+        Raises:
+            EngineTimeoutError: 请求超时且重试耗尽。
+            EngineNetworkError: 网络异常且重试耗尽（或不可重试状态码耗尽）。
+            EngineQuotaError: 429 重试耗尽。
+        """
+        settings = self._retry_settings
+        max_attempts = settings.retry_max_attempts if settings is not None else 0
+        if settings is None or max_attempts <= 0:
+            return self._send(client, method, url, action=action, auth=auth, **kwargs)
+
+        attempt = 0
+        while True:
+            try:
+                response = self._send(
+                    client, method, url, action=action, auth=auth, **kwargs
+                )
+            except (EngineTimeoutError, EngineNetworkError) as exc:
+                if attempt >= max_attempts:
+                    self._retry_exhausted = True
+                    raise self._exhausted_error(exc, action, attempt) from exc
+                attempt += 1
+                self._note_retry(action, attempt, "-", settings.retry_delay(attempt), str(exc))
+                continue
+
+            self._retry_exhausted = False
+            if not self._should_retry(response, action, settings):
+                return response
+            if attempt >= max_attempts:
+                self._retry_exhausted = True
+                raise self._status_exhausted_error(action, response, attempt)
+            attempt += 1
+            delay = self._retry_after_delay(response, settings) or settings.retry_delay(attempt)
+            self._note_retry(
+                action, attempt, str(response.status_code), delay, f"HTTP {response.status_code}"
+            )
+
+    def _send(
+        self,
+        client: httpx.Client,
+        method: str,
+        url: str,
+        *,
+        action: str,
+        auth: bool = True,
+        **kwargs: Any,
+    ) -> httpx.Response:
+        """发送单次 HTTP 请求并翻译传输层异常（不重试）。
 
         Args:
             client: HTTP 客户端。
@@ -692,6 +784,119 @@ class MineruEngine(EngineProtocol):
             raise EngineTimeoutError(f"{action}超时：{exc}", fallback_cmd=_FALLBACK) from exc
         except httpx.HTTPError as exc:
             raise EngineNetworkError(f"{action}失败：{exc}", fallback_cmd=_FALLBACK) from exc
+
+    def _should_retry(
+        self, response: httpx.Response, action: str, settings: Settings
+    ) -> bool:
+        """判断响应状态是否值得重试。
+
+        Args:
+            response: HTTP 响应。
+            action: 请求动作描述。
+            settings: 运行配置。
+
+        Returns:
+            是否重试：命中 ``retry_status_codes``，或轮询阶段返回 403。
+        """
+        status = response.status_code
+        if status in settings.retry_status_codes:
+            return True
+        return status == 403 and action in self._POLL_403_ACTIONS
+
+    @staticmethod
+    def _retry_after_delay(response: httpx.Response, settings: Settings) -> float:
+        """解析 429 的 ``Retry-After`` 秒数（受上限约束）。
+
+        Args:
+            response: HTTP 响应。
+            settings: 运行配置。
+
+        Returns:
+            服务端建议的等待秒数；非 429 或不可解析时返回 0。
+        """
+        if response.status_code != 429:
+            return 0.0
+        raw = (response.headers.get("retry-after") or "").strip()
+        if not raw.isdigit():
+            return 0.0
+        return min(float(raw), settings.retry_max_delay)
+
+    def _note_retry(
+        self, action: str, attempt: int, status: str, delay: float, error: str
+    ) -> None:
+        """记录一次重试并等待。
+
+        Args:
+            action: 请求动作描述。
+            attempt: 第几次重试（从 1 起）。
+            status: HTTP 状态码字符串；传输层异常时为 ``-``。
+            delay: 本次等待秒数。
+            error: 失败原因摘要。
+        """
+        limit = self._retry_settings.retry_max_attempts if self._retry_settings else 0
+        self._retries.append(
+            {
+                "stage": action,
+                "attempt": attempt,
+                "status": status,
+                "delay_s": round(delay, 3),
+                "error": error,
+            }
+        )
+        logging.getLogger(__name__).warning(
+            "云端请求失败（阶段=%s，%s），%.1f s 后第 %d/%d 次重试",
+            action,
+            error,
+            delay,
+            attempt,
+            limit,
+        )
+        support.wait(delay)
+
+    def _exhausted_error(
+        self, exc: EngineError, action: str, attempt: int
+    ) -> EngineError:
+        """把传输层异常包装为"重试耗尽"错误。
+
+        Args:
+            exc: 原始异常。
+            action: 请求动作描述。
+            attempt: 已执行的重试次数。
+
+        Returns:
+            保留原异常类型并携带重试记录的异常。
+        """
+        return type(exc)(
+            f"{action}失败：已重试 {attempt} 次仍不可用（{exc}）",
+            fallback_cmd=_FALLBACK,
+            retry_exhausted=True,
+            retries=self.retries,
+        )
+
+    def _status_exhausted_error(
+        self, action: str, response: httpx.Response, attempt: int
+    ) -> EngineError:
+        """构造状态码重试耗尽的异常（429 归为配额，其余归为网络）。
+
+        Args:
+            action: 请求动作描述。
+            response: 最后一次响应。
+            attempt: 已执行的重试次数。
+
+        Returns:
+            携带重试记录的引擎异常。
+        """
+        message = (
+            f"{action}失败：HTTP {response.status_code}，"
+            f"已重试 {attempt} 次仍失败"
+        )
+        error_cls = EngineQuotaError if response.status_code == 429 else EngineNetworkError
+        return error_cls(
+            message,
+            fallback_cmd=_FALLBACK,
+            retry_exhausted=True,
+            retries=self.retries,
+        )
 
 
 def extract_limits(usage: dict[str, Any]) -> dict[str, int | None]:

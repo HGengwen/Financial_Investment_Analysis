@@ -630,12 +630,18 @@ def test_create_task_500_maps_to_network_error() -> None:
 
 
 def test_consecutive_poll_failures_raise_network_error() -> None:
-    """轮询连续 5 次 5xx 应抛 EngineNetworkError（方案 §5.1）。"""
+    """轮询连续 5 次传输失败应抛 EngineNetworkError（方案 §5.1）。
+
+    关闭每请求重试（``retry_max_attempts=0``）以隔离外层"连续失败"保护；
+    每请求指数退避重试由 ``tests/common/test_pdf_extract.py`` 的 P8 用例单独覆盖。
+    """
     server = FakeMineruServer(poll_states=["running"], poll_failures=5)
 
     with _client(server) as client:
         with pytest.raises(EngineNetworkError) as caught:
-            MineruEngine(client=client).extract(SAMPLE_PDF, _settings(poll_timeout=10))
+            MineruEngine(client=client).extract(
+                SAMPLE_PDF, _settings(poll_timeout=10, retry_max_attempts=0)
+            )
 
     assert "连续失败 5 次" in str(caught.value)
 
