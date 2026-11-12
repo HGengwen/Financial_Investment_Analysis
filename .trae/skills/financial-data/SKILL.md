@@ -63,19 +63,21 @@ python tools/a_share/stock_equity.py --code 601899 --download-report --report-ty
 python tools/a_share/stock_equity.py --code 601899 --download-report --report-type quarterly    # 季报
 ```
 
-下载的PDF保存于 `cninfo_reports/` 目录，命名格式：`{股票代码}_{年份}年报.pdf`、`{股票代码}_{年份}半年报.pdf`、`{股票代码}_{年份}{季度}季报.pdf`。
+下载的PDF保存于 `reports/pdf/source/a_share/` 目录，文件名为下载源原名（如 `1212345678.pdf`），同名不同内容追加 `__{sha8}` 后缀、`{原文件名}.pdf`、`{原文件名}.pdf`。
 
 **PDF文档阅读工具（首选 pdf_extract.py）**：
+
+> **缓存优先**：提取前先执行 `--cache-status`；`cache.hit=true` 且页范围一致时直接读取 `cache.target_dir`，禁止重复调用云端引擎。产物路径一律以 JSON 返回为准，不得按 `{stem}` 手工拼接。确需重跑须使用 `--force` 并在报告中注明。
 
 提取 PDF 文字与表格**首选** `tools/common/pdf_extract.py`（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR）；仅当返回失败（退出码非0 / success=false / 扫描件）时回退 Poppler 工具集。
 
 | 工具 | 功能 | 命令示例 |
 | ---- | ---- | -------- |
-| `pdf_extract.py` | PDF文字与表格提取（首选） | `python tools/common/pdf_extract.py markdown cninfo_reports/601899_2025年报.pdf --save-md` |
-| `pdf_extract.py --pages` | 指定页码提取（大文件先定位关键页） | `python tools/common/pdf_extract.py text cninfo_reports/688235_2025年报.pdf --pages 0-5` |
-| `pdftotext` | 将PDF转换为纯文本（回退） | `pdftotext -layout cninfo_reports/601899_2025年报.pdf 601899_2025年报.txt` |
-| `pdfinfo` | 获取PDF文档信息（回退） | `pdfinfo cninfo_reports/601899_2025年报.pdf` |
-| `pdftoppm` | 将PDF渲染为图像（回退） | `pdftoppm -png -r 300 cninfo_reports/601899_2025年报.pdf output/page` |
+| `pdf_extract.py` | PDF文字与表格提取（首选） | `python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/{原文件名}.pdf --bundle --emit-json` |
+| `pdf_extract.py --pages` | 指定页码提取（大文件先定位关键页） | `python tools/common/pdf_extract.py text reports/pdf/source/a_share/{原文件名}.pdf --pages 0-5` |
+| `pdftotext` | 将PDF转换为纯文本（回退） | `pdftotext -layout reports/pdf/source/a_share/{原文件名}.pdf {原文件名}.txt` |
+| `pdfinfo` | 获取PDF文档信息（回退） | `pdfinfo reports/pdf/source/a_share/{原文件名}.pdf` |
+| `pdftoppm` | 将PDF渲染为图像（回退） | `pdftoppm -png -r 300 reports/pdf/source/a_share/{原文件名}.pdf output/page` |
 
 **注意**：
 - 首选 `pdf_extract.py` 提取文字与表格；返回失败时才回退 Poppler 工具集（详见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)）
@@ -258,19 +260,19 @@ python tools/a_share/stock_equity.py --code 601899 --download-report --report-ty
 python tools/a_share/stock_equity.py --code 601899 --download-report
 
 # 步骤2（首选）：用 pdf_extract.py 分类检测 PDF 类型
-python tools/common/pdf_extract.py detect 601899_2025年报.pdf
+python tools/common/pdf_extract.py detect {原文件名}.pdf
 # text_based → 文本版PDF；scanned/mixed 或 scanned=true → 扫描版PDF
 
 # 步骤3（首选）：提取含财务附表的 Markdown 并写盘
-python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --save-md --out-dir reports/pdf
+python tools/common/pdf_extract.py markdown {原文件名}.pdf --bundle --emit-json --out-dir reports/pdf
 
 # 步骤3（指定页码）：先提取目录/关键页，避免全量解析
-python tools/common/pdf_extract.py text 601899_2025年报.pdf --pages 0-10
+python tools/common/pdf_extract.py text {原文件名}.pdf --pages 0-10
 
 # 步骤3回退：若 pdf_extract.py 返回失败，回退 Poppler
-pdftotext -layout 601899_2025年报.pdf 601899_2025年报.txt   # 文本版
-grep -n "净利润\|营业收入\|毛利率\|ROE" 601899_2025年报.txt
-pdftoppm -png -r 300 601899_2025年报.pdf output/page          # 扫描版
+pdftotext -layout {原文件名}.pdf {原文件名}.txt   # 文本版
+grep -n "净利润\|营业收入\|毛利率\|ROE" {原文件名}.txt
+pdftoppm -png -r 300 {原文件名}.pdf output/page          # 扫描版
 
 # 步骤4：与其他来源（东方财富、巨潮资讯）交叉验证
 ```

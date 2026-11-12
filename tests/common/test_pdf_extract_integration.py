@@ -12,6 +12,7 @@
     python -m pytest tests/common/test_pdf_extract_integration.py -v -s
 """
 
+import json
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -61,6 +62,19 @@ def force_local_engine(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MINERU_API_KEY", "")
     monkeypatch.setenv("PDF_EXTRACT_UPLOAD_ACK", "false")
     monkeypatch.setenv("PDF_EXTRACT_ENGINE", "auto")
+
+
+@pytest.fixture(autouse=True)
+def isolate_cache(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """把缓存索引与锁目录隔离到临时目录。
+
+    Args:
+        tmp_path_factory: pytest 临时目录工厂。
+        monkeypatch: pytest 补丁夹具。
+    """
+    root = tmp_path_factory.mktemp("pdf_cache")
+    monkeypatch.setenv("PDF_EXTRACT_CACHE_ROOT", str(root / "cache"))
+    monkeypatch.setenv("PDF_EXTRACT_LOCK_DIR", str(root / "locks"))
 
 
 @pytest.fixture
@@ -127,6 +141,125 @@ def test_run_all_half_report(half_report_path: Path, tmp_path: Path) -> None:
     md_file = tmp_path / "601899_2026半年报.md"
     assert md_file.exists()
     assert summary["markdown"]["file"] == str(md_file)
+
+
+# ===========================================================================
+# 缓存：真实 PDF 上的第二次调用
+# ===========================================================================
+def test_cache_hit_second_run(
+    half_report_path: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """第二次同源同参调用命中缓存：不重跑引擎、耗时 < 500ms、元数据齐备。"""
+    out_dir = tmp_path / "out"
+    args = ["markdown", str(half_report_path), "--bundle", "--out-dir", str(out_dir)]
+
+    assert tool.main(args) == 0
+    first = json.loads(capsys.readouterr().out)["data"]
+    assert first["cache"]["hit"] is False
+
+    assert tool.main(args) == 0
+    second = json.loads(capsys.readouterr().out)["data"]
+
+    assert second["cache"]["hit"] is True
+    assert second["cache"]["reason"] == "hit"
+    assert second["duration_ms"] < 500
+    assert second["page_count"] == 3
+
+    target = Path(second["cache"]["target_dir"])
+    meta = json.loads(Path(second["cache"]["meta_path"]).read_text(encoding="utf-8"))
+    assert meta["schema_version"] == 1
+    assert meta["status"] == "degraded"
+    assert meta["request"]["engine"] == "local"
+    assert meta["source"]["page_count"] == 3
+    assert meta["result"]["table_count"] >= 1
+    assert (target / "601899_2026半年报.md").exists()
+    assert (target / "quality_report.md").exists()
+
+
+def test_cache_only_exit_code(
+    half_report_path: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--cache-only：未命中退出码 3，写入后再次查询退出码 0。"""
+    out_dir = tmp_path / "out"
+    base = ["markdown", str(half_report_path), "--out-dir", str(out_dir)]
+
+    assert tool.main([*base, "--cache-only"]) == 3
+    payload = json.loads(capsys.readouterr().err)
+    assert payload["success"] is False
+    assert payload["cache"]["reason"] == "no_meta"
+
+    assert tool.main([*base, "--bundle"]) == 0
+    capsys.readouterr()
+
+    assert tool.main([*base, "--cache-only"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["cache"]["hit"] is True
+
+
+def test_cache_status_reports_meta_without_writing(
+    half_report_path: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--cache-status 不提取、不落盘；命中后返回完整 meta。"""
+    out_dir = tmp_path / "out"
+    base = ["markdown", str(half_report_path), "--out-dir", str(out_dir)]
+
+    assert tool.main([*base, "--cache-status"]) == 0
+    cold = json.loads(capsys.readouterr().out)["data"]
+    assert cold["cache"]["hit"] is False
+    assert cold["meta"] is None
+    assert not out_dir.exists()
+
+    assert tool.main([*base, "--bundle"]) == 0
+    capsys.readouterr()
+
+    assert tool.main([*base, "--cache-status"]) == 0
+    warm = json.loads(capsys.readouterr().out)["data"]
+    assert warm["cache"]["hit"] is True
+    assert warm["meta"]["request"]["page_scope"] == "full"
+
+
+def test_sampled_and_full_packages_coexist(
+    half_report_path: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """抽样与全量产物目录并存，page_scope 可区分且互不覆盖。"""
+    out_dir = tmp_path / "out"
+
+    assert tool.main(["markdown", str(half_report_path), "--bundle", "--out-dir", str(out_dir)]) == 0
+    full = json.loads(capsys.readouterr().out)["data"]
+    full_dir = Path(full["cache"]["target_dir"])
+
+    assert tool.main(
+        ["markdown", str(half_report_path), "--bundle", "--pages", "1", "--out-dir", str(out_dir)]
+    ) == 0
+    sampled = json.loads(capsys.readouterr().out)["data"]
+    sampled_dir = Path(sampled["cache"]["target_dir"])
+
+    assert sampled["cache"]["hit"] is False
+    assert sampled_dir != full_dir
+    assert sampled_dir.exists() and full_dir.exists()
+
+    full_meta = json.loads((full_dir / "extract_meta.json").read_text(encoding="utf-8"))
+    sampled_meta = json.loads((sampled_dir / "extract_meta.json").read_text(encoding="utf-8"))
+    assert full_meta["request"]["page_scope"] == "full"
+    assert sampled_meta["request"]["page_scope"] == "pages:2"
+
+
+def test_legacy_layout_dir_not_hit(
+    half_report_path: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """旧布局目录（无指纹、无 meta）存在时不命中，仍走引擎。"""
+    out_dir = tmp_path / "out"
+    legacy = out_dir / "601899_2026半年报"
+    legacy.mkdir(parents=True)
+    (legacy / "601899_2026半年报.md").write_text("# 旧产物\n", encoding="utf-8")
+    (legacy / "quality_report.md").write_text("## 1. 旧\n", encoding="utf-8")
+
+    assert tool.main(["markdown", str(half_report_path), "--bundle", "--out-dir", str(out_dir)]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+
+    assert data["cache"]["hit"] is False
+    assert Path(data["cache"]["target_dir"]) != legacy
+    assert (Path(data["cache"]["target_dir"]) / "extract_meta.json").exists()
 
 
 # ===========================================================================

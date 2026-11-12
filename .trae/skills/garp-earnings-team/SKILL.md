@@ -97,16 +97,12 @@ python tools/a_share/stock_equity.py --code {股票代码} --download-report --r
 python tools/a_share/stock_equity.py --code {股票代码} --download-report --report-type quarterly
 ```
 
-下载的 PDF 文件保存在 `cninfo_reports/` 目录，文件命名格式：
+下载的 PDF 文件保存在 `reports/pdf/source/a_share/` 目录，文件名为下载源原名（如 `1212345678.pdf`），同名不同内容追加 `__{sha8}` 后缀：
 
-- 年报：`{股票代码}_{年份}年报.pdf`
-- 半年报：`{股票代码}_{年份}半年报.pdf`
-- 季报：`{股票代码}_{年份}{季度}季报.pdf`
-
-可使用 `--report-dir` 参数指定其他保存目录：
+目录可用 `--report-dir` 覆盖（默认 `reports/pdf/source/a_share/`），重复下载按 sha256 判定，一致则跳过：
 
 ```bash
-python tools/a_share/stock_equity.py --code 601899 --download-report --report-type annual --report-dir ./reports/紫金矿业
+python tools/a_share/stock_equity.py --code 601899 --download-report --report-type annual
 ```
 
 **流程检查点**：确认 PDF 文件下载成功后，方可启动后续的 5 个研究 Agent。
@@ -123,30 +119,32 @@ date
 
 下载的财报 PDF 文档提取文字与表格**首选** `tools/common/pdf_extract.py`（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR），返回失败（退出码非 0 / success=false / 扫描件）时才回退 Poppler 工具集：
 
+> **缓存优先**：提取前先执行 `--cache-status`；`cache.hit=true` 且页范围一致时直接读取 `cache.target_dir`，禁止重复调用云端引擎。产物路径一律以 JSON 返回为准，不得按 `{stem}` 手工拼接。确需重跑须使用 `--force` 并在报告中注明。
+
 **首选工具**：
 
 ```bash
 # 分类检测 PDF 类型
-python tools/common/pdf_extract.py detect cninfo_reports/002465_2025年报.pdf
+python tools/common/pdf_extract.py detect reports/pdf/source/a_share/{原文件名}.pdf
 
 # 提取含财务附表的 Markdown 并写盘
-python tools/common/pdf_extract.py markdown cninfo_reports/002465_2025年报.pdf --save-md --out-dir reports/pdf
+python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/{原文件名}.pdf --bundle --emit-json --out-dir reports/pdf
 
 # 指定页码提取（先定位目录/关键章节）
-python tools/common/pdf_extract.py text cninfo_reports/688235_2025年报.pdf --pages 0-10
+python tools/common/pdf_extract.py text reports/pdf/source/a_share/{原文件名}.pdf --pages 0-10
 ```
 
 **回退工具（Poppler 工具集，仅当 pdf_extract.py 返回失败时使用）**：
 
 ```bash
 # 查看PDF文件信息
-pdfinfo cninfo_reports/002465_2025年报.pdf
+pdfinfo reports/pdf/source/a_share/{原文件名}.pdf
 
 # 将PDF转换为文本文件
-pdftotext cninfo_reports/002465_2025年报.pdf cninfo_reports/002465_2025年报.txt
+pdftotext reports/pdf/source/a_share/{原文件名}.pdf reports/pdf/source/a_share/{原文件名}.txt
 
 # 将PDF转换为图像（用于扫描版PDF）
-pdftoppm -png cninfo_reports/002465_2025年报.pdf cninfo_reports/002465_2025年报
+pdftoppm -png reports/pdf/source/a_share/{原文件名}.pdf reports/pdf/source/a_share/{原文件名}
 ```
 
 **注意事项**：
@@ -982,7 +980,7 @@ python tools/common/report_audit.py verdict
 | 用途 | 命令 |
 |------|------|
 | 精确计算（市值 / PE / ROE / 估值校验） | `python tools/common/financial_rigor.py ...` |
-| 财报 PDF 提取 | `python tools/common/pdf_extract.py markdown {pdf} --save-md --out-dir reports/pdf` |
+| 财报 PDF 提取 | `python tools/common/pdf_extract.py markdown {pdf} --bundle --emit-json --out-dir reports/pdf` |
 | 年报定向抽取 | `python tools/common/annual_report_parser.py {年报}.md --output-json` |
 | 宏观三表调档 | `python tools/specialized/macro_calibrator.py` |
 | 管理层持股 | `python tools/specialized/governance_data.py` |

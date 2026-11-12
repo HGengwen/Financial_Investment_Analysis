@@ -2,7 +2,7 @@
 
 > 对象：`tools/common/pdf_extract.py`
 > 参考实现：`F:\Python_tool\test_code\learning_langchain_example\example38 含复杂表格与图文 PDF 结构化提取测试软件`
-> 状态：**v9 已定稿；P0~P8 全部完成并验收通过（P8 见 §14.8）**
+> 状态：**v9 已定稿；P0~P8 全部完成并验收通过（P8 见 §14.8；统一缓存见 §14.9）**
 > 撰写日期：2026-11-11
 > 修订：v9 —— 新增云端调用失败重试：可配置延迟、最多 3 次、指数退避（§5.1.2 / §7.1 / A7 / P8），2026-11-12
 > 修订：v8 —— 明确分段（`allow_chunking`）与页级重解析（`allow_reparse` / `max_reparse_pages`）**仅云端真实链路生效**，本地降级不读取（§5.1.1 / §7.1 / §14.3）
@@ -586,14 +586,16 @@ beautifulsoup4  # 表格 HTML 解析
 
 ### 10.9 `report_hub` 退场后的标准流程（替代原 `ensure` / `extract`）
 
+> **2026-11-12 更新**：本节下载路径与提取落盘已由《[PDF下载与提取统一缓存管理方案](./PDF下载与提取统一缓存管理方案.md)》统一：下载默认落 `reports/pdf/source/a_share/`（保留原文件名），提取默认开启缓存、产物落 `reports/pdf/{stem}__{fingerprint[:12]}/`。下表已按新口径订正，`--report-dir ./cninfo_reports` 写法废弃。
+
 | 步骤 | 命令 | 产物 |
 |---|---|---|
-| 1. 下载 PDF | `python tools/a_share/stock_equity.py --code 601899 --download-report --report-type annual --report-dir ./cninfo_reports` | `./cninfo_reports/601899_2025年报.pdf` |
-| 2. 提取 | `python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pdf` | `reports/pdf/601899_2025年报/601899_2025年报.md` + `quality_report.md` |
+| 1. 下载 PDF | `python tools/a_share/stock_equity.py --code 601899 --download-report --report-type annual` | `reports/pdf/source/a_share/{原文件名}.pdf`（`data/pdf/download_index.json` 登记 sha256） |
+| 2. 提取 | `python tools/common/pdf_extract.py markdown <pdf> --bundle --emit-json --out-dir reports/pdf` | `reports/pdf/{stem}__{fingerprint12}/{stem}.md` + `quality_report.md` + `extract_meta.json` |
 | 3. 目录页定位（两步法） | `python tools/common/pdf_extract.py text <pdf> --pages 0-10`（仅 stdout） | 无落盘 |
-| 4. 章节提取 | `python tools/common/pdf_extract.py extract <pdf> --pages 40-60 --out-dir reports/pdf/601899_2025年报-ch40-60` | 章节子集目录 |
+| 4. 章节提取 | `python tools/common/pdf_extract.py markdown <pdf> --pages 177-211 --bundle --emit-json` | `reports/pdf/{stem}__{fingerprint12}/`（页范围入指纹，与全量目录并存） |
 
-**缓存语义变化（重要）**：`report_hub` 的下载缓存与提取缓存不再存在。PDF 复用由 `stock_equity.py` 的 `--report-dir` 目录保证（同名文件不重复下载）；提取结果以输出文件本身为产物，重复运行**覆盖同名文件**，需要保留多份时用 `--out-dir` 分目录。
+**缓存语义（2026-11-12 起）**：`report_hub` 退场后一度无缓存，现由统一缓存层接管——下载层按 `sha256` 判定是否重下（`--force-download` 强制重下）；提取层按「源摘要 + 参数」指纹命中目录（`--cache-status` 预检、`--force` 重跑、`--no-cache` 关闭缓存、`--cache-only` 未命中退出码 3）。详见 §14.9。
 
 ---
 
@@ -818,3 +820,19 @@ beautifulsoup4  # 表格 HTML 解析
 | 与轮询保护的关系 | 轮询层「连续失败 5 次」保护保留，与每请求重试并存；原有 Mock 用例显式 `retry_max_attempts=0` 以隔离两层；默认配置下重试等待计入 `poll_timeout` 预算（默认 3600 s，影响可忽略） |
 | 测试 | `pytest tests/common -k pdf_extract` → **101 passed**；新增 11 例覆盖退避序列与上限、5xx 后成功、耗尽标记、401 不重试、轮询 403 与创建 403 区分、429→配额、传输异常重试、CLI 覆盖、JSON 字段、报告明细 |
 | 真实链路 | 未做人为故障注入（无法稳定构造服务端 5xx）；A7 由 Mock 覆盖；轮询 403 的实际依据为 2026-11-11 全量样本首轮 403 后重试成功（§14.6） |
+
+### 14.9 统一缓存管理落地（2026-11-12）
+
+> 依据：《[PDF下载与提取统一缓存管理方案](./PDF下载与提取统一缓存管理方案.md)》v8（§0.2 / §11.8 / §11.9）。
+
+| 项 | 落地事实 |
+|---|---|
+| 提取缓存 | 新建 `tools/common/pdf_extract_core/cache.py`：`build_fingerprint`（缓存键 `v=1`）、`check_hit`（12 类原因）、`build_meta` / `write_meta` / `read_meta`、`upsert_index`、`acquire_lock`；默认启用（`PDF_EXTRACT_CACHE_ENABLED=true`、`TTL=0`） |
+| 产物布局 | `reports/pdf/{stem}__{fingerprint[:12]}/`：`{stem}.md`、`quality_report.md`、`extract_meta.json`；`--emit-json` 时附 `content_list.json` / `document.json`。`{stem}` 优先业务键（`data/pdf/download_index.json` 反查），否则源文件名 |
+| CLI | 新增 `--force` / `--no-cache` / `--cache-status` / `--cache-only`；JSON 增 `cache` 对象（`enabled/hit/reason/fingerprint/target_dir/meta_path/created_at/source_sha256`）；`--cache-only` 未命中退出码 3 |
+| 下载层 | `stock_equity.py`：默认目录 `reports/pdf/source/a_share/`、保留原文件名、`data/pdf/download_index.json`（`code|year|report_type` → 路径 + sha256 + size）、`{name}.pdf.part` 原子替换、同名不同 sha 加 `__{sha8}`、`--force-download`；`cninfo_reports/` 旧口径退场 |
+| 并发 | `data/.locks/pdf_extract_{fingerprint}.lock`（`O_CREAT|O_EXCL`），取锁后二次探测；陈旧锁按 `max(60, timeout)` 回收 |
+| 配置 | `.env` / `.env.example` 新增 `PDF_EXTRACT_CACHE_ENABLED` / `PDF_EXTRACT_CACHE_TTL_DAYS` / `PDF_EXTRACT_LOCK_TIMEOUT` / `PDF_EXTRACT_CACHE_ROOT` 与 `PDF_DOWNLOAD_ROOT`；测试隔离用 `PDF_EXTRACT_CACHE_ROOT` / `PDF_EXTRACT_LOCK_DIR` / `PDF_DOWNLOAD_INDEX` |
+| 测试 | 新建 `tests/common/test_pdf_cache.py`（15 例）；`test_pdf_extract.py` 增 5 例 CLI 缓存用例；`test_pdf_extract_integration.py` 增 3 例 + `isolate_cache` fixture；`test_stock_equity.py` 增下载层离线用例 |
+| 文档 | `pdf-extraction.md`（§1.1 前置三步、`extract_meta.json` 字段、退出码 3）、`docs/A股工具使用指南.md` §五/§十七、`CLAUDE.md` 工作规范、30+ 技能文档路径与命令行改写 |
+| 偏差 | ① 集成测试新增 `isolate_cache` fixture（方案 §11.5 称无需新增，实际不隔离索引与锁目录会跨用例串扰）；② `extract_meta.json` 的 `result` 额外记录 `pdf_type`，不参与命中判定 |

@@ -160,7 +160,7 @@
 
 | 工具 | 功能 |
 |------|------|
-| `tools/common/pdf_extract.py`（首选） | 从年报 PDF 提取财务数据作为一手数据源 |
+| `tools/common/pdf_extract.py`（首选） | 从年报 PDF 提取财务数据作为一手数据源（命令 `markdown --bundle --emit-json --out-dir reports/pdf`，先 `--cache-status` 预检，命中读 `cache.target_dir`） |
 | Poppler 工具集（`pdftotext`/`pdftoppm`） | 回退方案：`pdf_extract.py` 返回失败时使用 |
 
 ---

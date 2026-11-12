@@ -200,6 +200,8 @@
 | `pdfinfo` | 查看PDF文件信息（回退） |
 | `pdftoppm` | 将PDF转换为图像（回退，处理扫描版PDF） |
 
+**命令**：`python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/{原文件名}.pdf --bundle --emit-json --out-dir reports/pdf`；**缓存优先**：先跑 `--cache-status`，`cache.hit=true` 时直接读取 `cache.target_dir`，产物路径一律以 JSON 返回为准，确需重跑加 `--force`。
+
 详见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)。
 
 ### 报告审核工具

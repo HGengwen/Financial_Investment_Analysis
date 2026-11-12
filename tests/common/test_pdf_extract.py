@@ -35,6 +35,19 @@ from tools.common.pdf_extract_core import (  # noqa: E402
 from tools.common.pdf_extract_core.exporters import OutputPaths  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _isolate_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """把缓存索引与锁目录隔离到临时目录，避免污染仓库 data/。
+
+    Args:
+        tmp_path: 临时目录。
+        monkeypatch: pytest 补丁夹具。
+    """
+    monkeypatch.setenv("PDF_EXTRACT_CACHE_ROOT", str(tmp_path / "cache_root"))
+    monkeypatch.setenv("PDF_EXTRACT_LOCK_DIR", str(tmp_path / "locks"))
+    monkeypatch.setenv("PDF_EXTRACT_CACHE_ENABLED", "1")
+
+
 def _dummy_pdf(tmp_path: Path, name: str = "sample.pdf") -> Path:
     """创建仅用于路径校验的占位 PDF。
 
@@ -486,7 +499,9 @@ def test_main_markdown_save(tmp_path: Path, capsys: pytest.CaptureFixture[str]) 
 
     assert code == 0
     data = json.loads(capsys.readouterr().out)["data"]
-    md_file = out_dir / "s.md"
+    bundle_dirs = list(out_dir.glob("s__*"))
+    assert len(bundle_dirs) == 1
+    md_file = bundle_dirs[0] / "s.md"
     assert data["file"] == str(md_file)
     assert md_file.read_text(encoding="utf-8").startswith("# 测试标题")
 
@@ -519,10 +534,12 @@ def test_main_markdown_bundle_writes_md(
 
     assert code == 0
     data = json.loads(capsys.readouterr().out)["data"]
-    md_file = out_dir / "s" / "s.md"
+    bundle_dirs = list(out_dir.glob("s__*"))
+    assert len(bundle_dirs) == 1
+    md_file = bundle_dirs[0] / "s.md"
     assert data["file"] == str(md_file)
     assert md_file.exists()
-    assert (out_dir / "s" / "quality_report.md").exists()
+    assert (bundle_dirs[0] / "quality_report.md").exists()
 
 
 def test_main_markdown_scanned(
@@ -870,8 +887,109 @@ def test_main_markdown_quality_report_writes_md(
 
     assert code == 0
     data = json.loads(capsys.readouterr().out)["data"]
-    assert (out_dir / "s.md").exists()
-    assert data["quality_report"] == str(out_dir / "s.quality_report.md")
+    bundle_dirs = list(out_dir.glob("s__*"))
+    assert len(bundle_dirs) == 1
+    assert (bundle_dirs[0] / "s.md").exists()
+    assert data["quality_report"] == str(bundle_dirs[0] / "quality_report.md")
+
+
+def test_main_markdown_cache_hit_skips_engine(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """第二次同源同参调用命中缓存，不再触发引擎。"""
+    pdf = _dummy_pdf(tmp_path, "s.pdf")
+    out_dir = tmp_path / "out"
+
+    with patch.object(tool, "run", return_value=_extraction(pdf)) as mocked:
+        assert tool.main(["markdown", str(pdf), "--bundle", "--out-dir", str(out_dir)]) == 0
+        capsys.readouterr()
+        assert tool.main(["markdown", str(pdf), "--bundle", "--out-dir", str(out_dir)]) == 0
+
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert mocked.call_count == 1
+    assert data["cache"]["hit"] is True
+    assert data["cache"]["reason"] == "hit"
+    assert data["content"].startswith("# 测试标题")
+
+
+def test_main_markdown_force_reruns_engine(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--force 忽略命中强制重跑。"""
+    pdf = _dummy_pdf(tmp_path, "s.pdf")
+    out_dir = tmp_path / "out"
+
+    with patch.object(tool, "run", return_value=_extraction(pdf)) as mocked:
+        assert tool.main(["markdown", str(pdf), "--bundle", "--out-dir", str(out_dir)]) == 0
+        capsys.readouterr()
+        assert (
+            tool.main(
+                ["markdown", str(pdf), "--bundle", "--force", "--out-dir", str(out_dir)]
+            )
+            == 0
+        )
+
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert mocked.call_count == 2
+    assert data["cache"]["hit"] is False
+    assert data["cache"]["reason"] == "forced"
+
+
+def test_main_cache_status_does_not_extract(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--cache-status 只报告，不提取、不落盘。"""
+    pdf = _dummy_pdf(tmp_path, "s.pdf")
+    out_dir = tmp_path / "out"
+
+    with patch.object(tool, "run", side_effect=AssertionError("不应调用引擎")):
+        code = tool.main(["markdown", str(pdf), "--cache-status", "--out-dir", str(out_dir)])
+
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert code == 0
+    assert data["cache"]["hit"] is False
+    assert data["cache"]["reason"] == "no_meta"
+    assert data["meta"] is None
+    assert not out_dir.exists()
+
+
+def test_main_cache_only_miss_returns_3(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--cache-only 未命中时退出码 3，并回填 cache 对象。"""
+    pdf = _dummy_pdf(tmp_path, "s.pdf")
+
+    code = tool.main(
+        ["markdown", str(pdf), "--cache-only", "--out-dir", str(tmp_path / "out")]
+    )
+
+    payload = json.loads(capsys.readouterr().err)
+    assert code == 3
+    assert payload["success"] is False
+    assert payload["cache"]["reason"] == "no_meta"
+
+
+def test_main_no_cache_skips_meta(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--no-cache 时既不读也不写元数据。"""
+    pdf = _dummy_pdf(tmp_path, "s.pdf")
+    out_dir = tmp_path / "out"
+
+    with patch.object(tool, "run", return_value=_extraction(pdf)):
+        assert (
+            tool.main(
+                ["markdown", str(pdf), "--bundle", "--no-cache", "--out-dir", str(out_dir)]
+            )
+            == 0
+        )
+
+    data = json.loads(capsys.readouterr().out)["data"]
+    bundle_dirs = list(out_dir.glob("s__*"))
+    assert data["cache"]["enabled"] is False
+    assert data["cache"]["reason"] == "disabled"
+    assert len(bundle_dirs) == 0
+    assert (out_dir / "s").is_dir()
 
 
 def test_main_extract_input_alias_and_quiet(

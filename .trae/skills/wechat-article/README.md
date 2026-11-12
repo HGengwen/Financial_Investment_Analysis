@@ -196,11 +196,11 @@
 
 ### PDF文档内容提取（首选 pdf_extract.py）
 
-**文字与表格提取首选** `tools/common/pdf_extract.py`（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR），返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler 工具集；**高清图像渲染提取配图仍需使用 Poppler `pdftoppm`**（`pdf_extract.py` 不提供图像渲染能力）。
+**文字与表格提取首选** `tools/common/pdf_extract.py`（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR；**缓存优先**：先 `--cache-status`，`cache.hit=true` 时直接读 `cache.target_dir`），返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler 工具集；**高清图像渲染提取配图仍需使用 Poppler `pdftoppm`**（`pdf_extract.py` 不提供图像渲染能力）。
 
 | 工具               | 功能                               | 命令示例                                                                                 |
 | ------------------ | ---------------------------------- | ---------------------------------------------------------------------------------------- |
-| `pdf_extract.py` | 文字与表格提取（首选）             | `python tools/common/pdf_extract.py markdown 论文.pdf --save-md --out-dir reports/pdf` |
+| `pdf_extract.py` | 文字与表格提取（首选）             | `python tools/common/pdf_extract.py markdown 论文.pdf --bundle --emit-json --out-dir reports/pdf` |
 | `pdftotext`      | 将PDF转换为纯文本（回退）          | `pdftotext -layout 论文.pdf 论文.txt`                                                  |
 | `pdfinfo`        | 获取PDF文档信息（回退）            | `pdfinfo 论文.pdf`                                                                     |
 | `pdftoppm`       | 将PDF页面渲染为图像（配图/扫描件） | `pdftoppm -png -r 900 论文.pdf output/page`                                            |

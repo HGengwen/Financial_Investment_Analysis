@@ -7,6 +7,21 @@
 
 from __future__ import annotations
 
+from .cache import (
+    CacheLocked,
+    CacheMiss,
+    acquire_lock,
+    build_fingerprint,
+    build_meta,
+    check_hit,
+    locate_meta,
+    normalize_pages,
+    read_meta,
+    resolve_business_key,
+    resolve_target_dir,
+    upsert_index,
+    write_meta,
+)
 from .config import Settings, load_settings
 from .engines.base import EngineError, EngineUnavailable
 from .engines.local import classify, extract_text_layer
@@ -33,6 +48,8 @@ from .router import Decision, decide
 
 __all__ = [
     "Block",
+    "CacheLocked",
+    "CacheMiss",
     "Classification",
     "Decision",
     "Document",
@@ -43,7 +60,11 @@ __all__ = [
     "OutputPaths",
     "PageInfo",
     "Settings",
+    "acquire_lock",
+    "build_fingerprint",
+    "build_meta",
     "build_quality_report",
+    "check_hit",
     "classify",
     "decide",
     "detect_garbled",
@@ -51,15 +72,22 @@ __all__ = [
     "extract_text_layer",
     "invalid_table_count",
     "load_settings",
+    "locate_meta",
+    "normalize_pages",
     "page_metrics",
     "plan_chunks",
     "profile_pdf",
+    "read_meta",
     "render_markdown",
+    "resolve_business_key",
+    "resolve_target_dir",
     "run",
     "subset_document",
     "table_metrics",
     "table_records",
     "table_to_html",
+    "upsert_index",
     "usage_info",
+    "write_meta",
     "write_outputs",
 ]

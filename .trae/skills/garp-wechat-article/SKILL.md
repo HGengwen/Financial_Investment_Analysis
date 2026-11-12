@@ -209,9 +209,11 @@ disable-model-invocation: true
 
 论文解读类文章必须从 PDF 提取高清原图（≥500KB）。文字与表格提取**首选** `tools/common/pdf_extract.py`（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR），返回失败时才回退 Poppler；**高清图像渲染提取配图仍需使用 Poppler `pdftoppm`**（`pdf_extract.py` 不提供图像渲染能力）。完整流程见 [PDF 文档内容提取技能](../tools-scripts/pdf-extraction.md)。
 
+> **缓存优先**：提取前先执行 `--cache-status`；`cache.hit=true` 且页范围一致时直接读取 `cache.target_dir`，禁止重复调用云端引擎。产物路径一律以 JSON 返回为准，不得按 `{stem}` 手工拼接。确需重跑须使用 `--force` 并在报告中注明。
+
 ```bash
 # 文字与表格提取（首选）
-python tools/common/pdf_extract.py markdown 论文.pdf --save-md --out-dir reports/pdf
+python tools/common/pdf_extract.py markdown 论文.pdf --bundle --emit-json --out-dir reports/pdf
 
 # 高清图像渲染（用于配图，使用 Poppler pdftoppm）
 pdftoppm -png -r 900 -f {页码} 论文.pdf output/page

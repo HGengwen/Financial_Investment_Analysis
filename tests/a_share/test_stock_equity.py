@@ -684,6 +684,131 @@ def test_cninfo_downloader():
         return False
 
 
+def test_download_layer_offline():
+    """测试 14: 下载层离线逻辑（原文件名 / 索引 / 同名冲突）"""
+    print("\n" + "=" * 80)
+    print("  测试 14: 下载层离线逻辑（原文件名 / 索引 / 同名冲突）")
+    print("=" * 80)
+
+    from tools.a_share import stock_equity as se
+
+    passed = 0
+    failed = 0
+
+    # 1) 原文件名解析：直接取 URL 最后一段，percent-decode，不改写
+    try:
+        name = se.resolve_download_filename(
+            "https://static.cninfo.com.cn/finalpage/2025-04-26/1219900000.PDF?t=1"
+        )
+        if name == "1219900000.PDF":
+            print(f"  ✅ PASS: 原文件名解析正确（{name}）")
+            passed += 1
+        else:
+            print(f"  ❌ FAIL: 原文件名解析错误（期望 1219900000.PDF，实际 {name}）")
+            failed += 1
+        decoded = se.resolve_download_filename(
+            "https://x.cninfo.com.cn/f/%E5%B9%B4%E6%8A%A5.pdf"
+        )
+        no_ext = se.resolve_download_filename("https://x.cninfo.com.cn/f/abc123")
+        if decoded == "年报.pdf" and no_ext == "abc123.pdf":
+            print(f"  ✅ PASS: 中文解码与缺扩展名补齐正确")
+            passed += 1
+        else:
+            print(f"  ❌ FAIL: 解码/补扩展名异常（{decoded} / {no_ext}）")
+            failed += 1
+    except Exception as e:
+        print(f"  ❌ FAIL: 文件名解析异常: {e}")
+        failed += 1
+
+    # 2) 索引命中：sha256 + size 一致才命中
+    old_root = os.environ.get("PDF_DOWNLOAD_ROOT")
+    old_index = os.environ.get("PDF_DOWNLOAD_INDEX")
+    try:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            os.environ["PDF_DOWNLOAD_ROOT"] = temp_dir
+            os.environ["PDF_DOWNLOAD_INDEX"] = os.path.join(temp_dir, "download_index.json")
+
+            pdf = Path(temp_dir) / "1219900000.PDF"
+            pdf.write_bytes(b"%PDF-1.4 demo")
+            sha = se._sha256_of_file(pdf)
+            se._save_download_index({
+                "601899|2025|annual": {
+                    "path": str(pdf),
+                    "size": pdf.stat().st_size,
+                    "sha256": sha,
+                    "status": "active",
+                }
+            })
+
+            equity = StockEquityData(TEST_CODE_SH)
+            hit = equity._index_hit("601899|2025|annual")
+            if hit == str(pdf):
+                print(f"  ✅ PASS: 索引命中返回原路径")
+                passed += 1
+            else:
+                print(f"  ❌ FAIL: 索引未命中（返回值 {hit}）")
+                failed += 1
+
+            # 3) 同名冲突：内容不同加 sha8 后缀，内容相同复用原名
+            same = se.StockEquityData._resolve_collision_free_path(Path(temp_dir), "1219900000.PDF", sha)
+            other = se.StockEquityData._resolve_collision_free_path(
+                Path(temp_dir), "1219900000.PDF", "b" * 64
+            )
+            if same == pdf and other.name == f"1219900000__{'b' * 8}.PDF":
+                print(f"  ✅ PASS: 同名冲突后缀策略正确")
+                passed += 1
+            else:
+                print(f"  ❌ FAIL: 同名冲突策略异常（{same} / {other}）")
+                failed += 1
+
+            pdf.write_bytes(b"%PDF-1.4 tampered")
+            miss = equity._index_hit("601899|2025|annual")
+            if miss is None:
+                print(f"  ✅ PASS: 内容变化后索引失效")
+                passed += 1
+            else:
+                print(f"  ❌ FAIL: 内容变化后索引仍命中（{miss}）")
+                failed += 1
+
+            # 4) 索引记录 collision 与 superseded
+            conflict = Path(temp_dir) / other.name
+            conflict.write_bytes(b"%PDF-1.4 other")
+            equity._update_index(
+                "601899|2025|annual", conflict, "b" * 64, {"url": "u2", "title": "t2"}, collision=True
+            )
+            entry = se._load_download_index()["601899|2025|annual"]
+            previous = (entry.get("superseded") or [{}])[0]
+            if entry.get("collision") is True and previous.get("status") == "superseded":
+                print(f"  ✅ PASS: 索引记录 collision 与 superseded")
+                passed += 1
+            else:
+                print(f"  ❌ FAIL: 索引 collision/superseded 记录异常（{entry}）")
+                failed += 1
+    finally:
+        for key, value in (("PDF_DOWNLOAD_ROOT", old_root), ("PDF_DOWNLOAD_INDEX", old_index)):
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    # 4) 默认目录为统一源目录
+    try:
+        downloader = CnInfoReportDownloader(TEST_CODE_SH)
+        expected = str(se._pdf_source_root())
+        if downloader.save_dir == expected and "reports/pdf/source/a_share" in expected:
+            print(f"  ✅ PASS: 默认下载目录为 {expected}")
+            passed += 1
+        else:
+            print(f"  ❌ FAIL: 默认下载目录异常（{downloader.save_dir}）")
+            failed += 1
+    except Exception as e:
+        print(f"  ❌ FAIL: 默认目录检查异常: {e}")
+        failed += 1
+
+    print(f"\n  结果: {passed} 通过, {failed} 失败")
+    return failed == 0
+
+
 def test_boundary_conditions():
     """测试边界条件"""
     print("\n" + "=" * 80)
@@ -751,6 +876,7 @@ def main():
         "JSON编码器": test_json_encoder(),
         "综合数据获取": test_all_equity_data(),
         "下载器类": test_cninfo_downloader(),
+        "下载层离线逻辑": test_download_layer_offline(),
         "边界条件": test_boundary_conditions(),
     }
 

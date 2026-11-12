@@ -310,6 +310,8 @@ disable-model-invocation: true
      **网络搜索必须优先获取最新数据**：搜索时须使用 `--time-range month` 或 `--time-range week` 限制时间范围，确保获取的信息和数据为最新。禁止采用过时数据（如使用2024年数据描述2026年行业现状），避免分析偏差。搜索结果须标注数据来源日期，过时数据须明确标注并说明时效性
 4. **对每家公司标注"信息充分度"**（A/B/C级），让读者知道 AI 分析的可靠程度
 5. **关键财务数据须从年报 PDF 一手数据源交叉验证**：使用 `stock_equity.py --download-report` 下载年报，**首选** `tools/common/pdf_extract.py` 提取文字与表格（能自动还原财务附表），返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler 工具集，完整流程见 [pdf-extraction](../tools-scripts/pdf-extraction.md) 与下方"PDF 年报提取示例"
+
+> **缓存优先**：提取前先执行 `--cache-status`；`cache.hit=true` 且页范围一致时直接读取 `cache.target_dir`，禁止重复调用云端引擎。产物路径一律以 JSON 返回为准，不得按 `{stem}` 手工拼接。确需重跑须使用 `--force` 并在报告中注明。
 6. **大宗商品相关行业须获取价格数据**：涉及有色金属、贵金属、能源化工、新能源金属等产业链的行业，须使用 `tools/common/commodity_price.py` 获取大宗商品价格，辅助判断产业链上游成本压力与下游需求景气度
 7. **禁止使用 PowerShell 管道解析 JSON 输出**：`stock_financial.py` 等工具输出含中文键（"毛利率""净利率"等）。PowerShell 5.1 在原生程序间用管道传输时按系统 ANSI/GBK 重新编码，而 `python -c` 按 UTF-8 读取，导致 JSON 损坏、`json.loads` 报错（如 `JSONDecodeError`）。**正确用法是直接运行工具并解析其标准输出**，不要经过 PowerShell 管道把输出喂给 `python -c` 或 `tail/head/grep` 截断
 8. **跨市场估值对比须统一货币口径**：A股/港股/美股标的估值对比、市值统一口径、财务数据折算时，用 `tools/common/fx_rate.py` 获取当日实时汇率（如 `USDCNY`、`HKDCNY`、`USDHKD`），**不得**使用训练数据中的固定汇率，避免换算误差
@@ -387,17 +389,17 @@ python tools/a_share/stock_equity.py --code 601899 --download-report --report-ty
 # 港股：HKEX 披露易手动下载；美股：SEC EDGAR 获取 10-K/10-Q
 
 # 2（首选）：分类检测 PDF 类型（text_based / scanned / mixed）
-python tools/common/pdf_extract.py detect cninfo_reports/601899_2025年报.pdf
+python tools/common/pdf_extract.py detect reports/pdf/source/a_share/{原文件名}.pdf
 
 # 3（首选）：提取含财务附表的 Markdown 并写盘
-python tools/common/pdf_extract.py markdown cninfo_reports/601899_2025年报.pdf --save-md --out-dir reports/pdf
+python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/{原文件名}.pdf --bundle --emit-json --out-dir reports/pdf
 
 # 4（回退）：pdf_extract.py 返回失败时回退 Poppler
-pdftotext -layout cninfo_reports/601899_2025年报.pdf 601899_2025年报.txt
-pdftoppm -png -r 300 cninfo_reports/601899_2025年报.pdf output/page   # 扫描版
+pdftotext -layout reports/pdf/source/a_share/{原文件名}.pdf {原文件名}.txt
+pdftoppm -png -r 300 reports/pdf/source/a_share/{原文件名}.pdf output/page   # 扫描版
 
 # 5. 搜索关键财务数据（交叉验证用）
-grep -n "净利润\|营业收入\|毛利率\|ROE\|资产负债率" 601899_2025年报.txt
+grep -n "净利润\|营业收入\|毛利率\|ROE\|资产负债率" {原文件名}.txt
 ```
 
 **扫描版处理**：`pdf_extract.py` detect 返回 `scanned`/`mixed` 或 `scanned=true` 时，说明无法直接提取文字/表格，回退 `pdftoppm` 渲染为图像后人工核对，并在报告中标注"资料评级：B级"。

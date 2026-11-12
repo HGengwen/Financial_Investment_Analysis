@@ -20,18 +20,39 @@ disable-model-invocation: true
 - **不导出图片**：不生成 `assets/` 目录、Markdown 中不含 `![]()` 图片引用；页面图片仅作为统计量参与路由判断（图表页标记为待人工复核）。
 - 旧版 Poppler 回退流程已废弃，不再推荐；工具返回失败时先用 `diagnose` 排查引擎与前置条件。
 
+### 1.1 标准前置三步（缓存优先）
+
+提取**默认开启缓存**（`PDF_EXTRACT_CACHE_ENABLED=true`），同源同参重复调用直接复用产物：
+
+```bash
+# 1. 查：只读命中信息，不上传、不消耗额度
+python tools/common/pdf_extract.py markdown <pdf> --cache-status
+#    → cache.hit=true 且 request.page_scope 与需求一致 → 直接读 cache.target_dir，禁止重新提取
+
+# 2. 提取：仅在未命中时执行（缓存默认开启，无需额外参数）
+python tools/common/pdf_extract.py markdown <pdf> --bundle --emit-json --out-dir reports/pdf
+#    <pdf> = reports/pdf/source/a_share/{原文件名}.pdf（下载层落盘路径，如 1212345678.pdf）
+
+# 3. 取路径：一律以 JSON 的 cache.target_dir / data.file 为准，禁止按 {stem} 手工拼路径
+
+# 4. 复核：确需更新数据时才加 --force（报告中注明"已强制重提取"）
+```
+
+- 只要某页范围的抽样数据 → 产物落 `{stem}__{fingerprint}`，**不得**用抽样产物冒充全量结论；
+- 需要全量结论时必须有 `page_scope=full`、`page_count` 与源 PDF 一致的 `ok` 产物。
+
 ---
 
 ## 二、七个子命令
 
 | 子命令 | 用途 | 示例 |
 |--------|------|------|
-| `detect` | 快速分类检测，不提取内容；返回 `pdf_type` / `page_count` / `pages_needing_ocr`（语义为"建议改用云端解析的页"）/ `confidence` / `scanned` / `engine` / `degraded` | `python tools/common/pdf_extract.py detect ./cninfo_reports/601899_2025年报.pdf` |
-| `text` | 提取纯文本，仅输出 JSON、不落盘；适合快速定位目录页与章节页码 | `python tools/common/pdf_extract.py text ./cninfo_reports/601899_2025年报.pdf --pages 0-10` |
-| `markdown` | 主路径：提取含表格的 Markdown，可写盘、可输出目录包与质量报告 | `python tools/common/pdf_extract.py markdown ./cninfo_reports/601899_2025年报.pdf --save-md` |
-| `all` | 依次执行 分类 + 纯文本 + Markdown 全流程 | `python tools/common/pdf_extract.py all ./cninfo_reports/601899_2025年报.pdf --save-md` |
-| `extract` | 一步输出目录包（正文 + 质量报告），stdout 输出 JSON 摘要（正文全文见落盘文件） | `python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pdf` |
-| `diagnose` | 预检 + 引擎路由 + 配额探测，不上传、不消耗额度 | `python tools/common/pdf_extract.py diagnose ./cninfo_reports/601899_2026半年报.pdf` |
+| `detect` | 快速分类检测，不提取内容；返回 `pdf_type` / `page_count` / `pages_needing_ocr`（语义为"建议改用云端解析的页"）/ `confidence` / `scanned` / `engine` / `degraded` | `python tools/common/pdf_extract.py detect ./reports/pdf/source/a_share/{原文件名}.pdf` |
+| `text` | 提取纯文本，仅输出 JSON、不落盘；适合快速定位目录页与章节页码 | `python tools/common/pdf_extract.py text <pdf> --pages 0-10` |
+| `markdown` | 主路径：提取含表格的 Markdown，可写盘、可输出目录包与质量报告 | `python tools/common/pdf_extract.py markdown <pdf> --bundle --emit-json` |
+| `all` | 依次执行 分类 + 纯文本 + Markdown 全流程 | `python tools/common/pdf_extract.py all <pdf> --bundle --emit-json` |
+| `extract` | 一步输出目录包（正文 + 质量报告），stdout 输出 JSON 摘要（正文全文见落盘文件） | `python tools/common/pdf_extract.py extract <pdf>` |
+| `diagnose` | 预检 + 引擎路由 + 配额探测，不上传、不消耗额度 | `python tools/common/pdf_extract.py diagnose <pdf>` |
 | `usage` | 查询 MinerU 云端配额与单文件限制 | `python tools/common/pdf_extract.py usage` |
 
 **按场景选择**
@@ -43,11 +64,11 @@ python tools/common/pdf_extract.py detect 报告.pdf
 # 只想看某几页的文字（不落盘，用于定位财务报表章节）
 python tools/common/pdf_extract.py text 报告.pdf --pages 0-10
 
-# 日常提取（推荐）：目录包 + 质量报告
-python tools/common/pdf_extract.py extract 报告.pdf
+# 日常提取（推荐）：目录包 + 质量报告 + 结构化 JSON（缓存默认命中）
+python tools/common/pdf_extract.py markdown 报告.pdf --bundle --emit-json
 
-# 只要一个单文件 Markdown（兼容旧消费方）
-python tools/common/pdf_extract.py markdown 报告.pdf --save-md
+# 等价写法
+python tools/common/pdf_extract.py extract 报告.pdf
 
 # 排查云端是否可用、当前会走哪个引擎
 python tools/common/pdf_extract.py diagnose 报告.pdf
@@ -59,68 +80,77 @@ python tools/common/pdf_extract.py diagnose 报告.pdf
 
 | 参数 | 语义 | 备注 |
 |------|------|------|
-| `--pages` | 0 基页码表达式，如 `0-5,10`、`0,1,2` | 子集提取不改写输出文件名 |
+| `--pages` | 0 基页码表达式，如 `0-5,10`、`0,1,2` | 子集提取不改写文件名，但落在独立指纹目录（`page_scope` 参与指纹） |
 | `--page-range` | 1 基区间（如 `1-3`、`1-2,5`），与 `--pages` 互斥 | 内部转换为 0 基；`--page-range 0-2` 会被拒绝 |
-| `--engine {auto,mineru,local}` | 引擎选择，默认 `auto` | `auto`：有 Key 且已确认外发 → 云端；否则本地。`mineru`：无 Key 直接报错 |
+| `--engine {auto,mineru,local}` | 引擎选择，默认 `auto` | `auto`：有 Key 且已确认外发 → 云端；否则本地。`mineru`：无 Key 直接报错。**实际引擎参与指纹**，云端与本地产物互不复用 |
 | `--ack-upload` | 本次显式确认允许上传第三方，等价 `PDF_EXTRACT_UPLOAD_ACK=true` | 仅本次生效，不写入 `.env` |
-| `--save-md` | 写盘为 Markdown 单文件 | `markdown` / `all` 支持 |
+| `--save-md` | 写盘为 Markdown 单文件（旧接口，产物仍落指纹目录） | `markdown` / `all` 支持；新流程统一用 `--bundle --emit-json` |
 | `--bundle` | 输出目录包（正文 + 质量报告） | `markdown` 支持；`extract` 默认开启 |
 | `--emit-json` | 额外输出 `content_list.json` + `document.json`（隐含 `--bundle`） | `markdown` / `extract` 支持 |
-| `--quality-report` | 额外输出质量报告 | 不加 `--bundle` 时写 `{stem}.quality_report.md` |
-| `--out-dir` | 输出根目录，默认 `reports/pdf` | 页码子集需与全量结果并存时用它分目录 |
+| `--quality-report` | 额外输出质量报告（产物目录内 `quality_report.md`） | 不加 `--bundle` 时也写入指纹目录 |
+| `--out-dir` | 输出根目录，默认 `reports/pdf` | 产物目录恒为 `{out-dir}/{stem}__{fingerprint[:12]}` |
+| `--force` | 忽略命中强制重跑（覆盖同指纹目录） | 报告中须注明"已强制重提取" |
+| `--no-cache` | 本次既不读也不写缓存（不生成元数据与索引） | 临时排障用 |
+| `--cache-only` | 只查缓存；未命中退出码 3，不发任何网络请求 | 批量流程的前置探测 |
+| `--cache-status` | 只输出命中信息（`hit`/`reason`/`meta`/`path`），不提取、不落盘 | 正式提取前必须执行 |
 
-> `detect` 支持 `--engine`（输出 `engine` / `degraded`，仅用于展示路由结果，不做提取）；`all` 仅支持 `--pages` / `--save-md` / `--out-dir` / `--engine` / `--ack-upload`。
+> `detect` 支持 `--engine`（输出 `engine` / `degraded`，仅用于展示路由结果，不做提取）；`all` 支持 `--pages` / `--save-md` / `--bundle` / `--emit-json` / `--out-dir` / `--engine` / `--ack-upload` 与全部缓存参数。
 
 ---
 
-## 四、输出结构（严格按方案 §8）
+## 四、输出结构（产物目录 + 元数据）
 
-### 4.1 默认单文件
+### 4.1 产物目录（唯一形态）
 
-```bash
-python tools/common/pdf_extract.py markdown 报告.pdf --save-md
+所有写盘形态（`--save-md` / `--bundle` / `--emit-json` / `extract`）都落在同一指纹目录：
+
+```
+reports/pdf/{stem}__{fingerprint[:12]}/
+├── {stem}.md              正文 Markdown（无图片引用）
+├── quality_report.md      质量报告（9 章，命中校验要求存在）
+├── content_list.json      结构化明细（--emit-json）
+├── document.json          文档模型（--emit-json）
+└── extract_meta.json      元数据（缓存命中的唯一事实来源）
 ```
 
-| 产物 | 路径 |
+| 字段 | 说明 |
 |------|------|
-| 正文 Markdown | `reports/pdf/{stem}.md` |
-| 响应 JSON | stdout，`data.file` 给出上述文件绝对路径 |
+| `{stem}` | 优先业务键 `{code}_{year}_{report_type}`（由 `data/pdf/download_index.json` 反查），否则源 PDF 文件名 |
+| `{fingerprint}` | `sha256(canonical)`，canonical 含源文件 sha256、页范围、实际引擎、模型、阈值等 |
+| 目录名 | 恒带 12 位指纹前缀，**全量与默认参数同样带指纹** |
 
-输出根目录固定为仓库根下 `reports/pdf`，**与 PDF 所在目录无关**；`--out-dir` 可覆盖。
+`--out-dir` 只改根目录，不改 `{stem}__{fingerprint}` 这段子路径。
 
-### 4.2 目录包（`extract` 或 `markdown --bundle`）
+### 4.2 `extract_meta.json` 关键字段
 
-| 产物 | 路径 | 生成条件 |
-|------|------|---------|
-| 正文 Markdown | `reports/pdf/{stem}/{stem}.md` | 始终 |
-| 质量报告 | `reports/pdf/{stem}/quality_report.md` | 始终 |
-| 结构化明细 | `reports/pdf/{stem}/content_list.json` | `--emit-json` |
-| 文档模型 | `reports/pdf/{stem}/document.json` | `--emit-json` |
-
-### 4.3 仅质量报告（`--quality-report` 且不加 `--bundle`）
-
-| 产物 | 路径 |
+| 字段 | 含义 |
 |------|------|
-| 质量报告 | `reports/pdf/{stem}.quality_report.md` |
-| 正文 Markdown | `reports/pdf/{stem}.md` |
+| `schema_version` | 元数据结构版本，与实现不一致即 miss(`schema_mismatch`) |
+| `status` | `ok` / `degraded` / `failed`；`degraded` 仅能被本地引擎请求命中 |
+| `fingerprint` | 缓存指纹 |
+| `source.{path,name,business_key,size_bytes,sha256,page_count}` | 源文件事实，用于判定"同源"与抽样/全量口径 |
+| `request.page_scope` | 规范化页范围（`full` 或 `pages:178-212`） |
+| `request.engine` / `model_version` | 实际引擎与模型版本 |
+| `result` | `pdf_type` / `task_id` / `duration_ms` / `table_count` / `invalid_tables` / `review_pages` / `garbled_pages` |
+| `artifacts` | 产物文件名映射（相对产物目录） |
 
-### 4.4 不生成 `assets/`
+### 4.3 缓存语义
 
-任何模式下都不导出图片素材，Markdown 中无图片引用，JSON 中无 `assets_dir`。
-
-### 4.5 缓存语义
-
-本工具**没有提取缓存**：重复运行会**覆盖同名文件**。需要同时保留多份产物（如全量 + 章节子集）时，显式指定不同 `--out-dir`：
+- 同源同参（页范围、引擎、模型、阈值全等）重复调用 → 直接命中，**0 网络请求**；
+- `--force` 覆盖同指纹目录重跑；`--no-cache` 既不读也不写；`--cache-only` 未命中退出码 3；
+- 手工改动产物后 mtime 晚于 `created_at` → miss(`artifact_modified`)；
+- 源文件内容变化（sha256 变）→ 指纹变化，落新目录，旧产物保留不动；
+- 全局索引 `data/pdf/extract_index.json` 只是加速表，可随时删除重建。
 
 ```bash
-# 全量
-python tools/common/pdf_extract.py extract 报告.pdf
+# 全量（默认页范围）
+python tools/common/pdf_extract.py markdown 报告.pdf --bundle --emit-json
 
-# 章节子集，另存分目录
-python tools/common/pdf_extract.py extract 报告.pdf --pages 40-60 --out-dir reports/pdf/601899_2025年报-ch40-60
+# 章节子集：自动落独立指纹目录，不与全量结果混淆
+python tools/common/pdf_extract.py markdown 报告.pdf --bundle --emit-json --pages 40-60
 ```
 
-PDF 复用由下载端目录保证（`stock_equity.py --report-dir`，同名文件不重复下载）。
+PDF 原始文件由下载端统一落在 `reports/pdf/source/a_share/`（`stock_equity.py` 的 `--report-dir` 可覆盖），文件名保持下载源原名，同名不同内容追加 `__{sha8}` 后缀。
 
 ---
 
@@ -150,35 +180,42 @@ PDF 复用由下载端目录保证（`stock_equity.py --report-dir`，同名文�
 
 ```bash
 # 无 Key 时确认降级链路
-python tools/common/pdf_extract.py diagnose ./cninfo_reports/601899_2026半年报.pdf
-python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2026半年报.pdf --engine local
+python tools/common/pdf_extract.py diagnose <pdf>
+python tools/common/pdf_extract.py extract <pdf> --engine local
 ```
+
+> 降级产物 `status=degraded`、`request.engine=local`，只有本地引擎请求能命中；
+> 云端恢复后同源同参会落新指纹目录，绝不串用降级结果。
 
 ---
 
 ## 七、标准流程（年报一手数据提取）
 
 ```bash
-# 步骤1：下载原始 PDF（A股，巨潮资讯）
-python tools/a_share/stock_equity.py --code 601899 --download-report --report-type annual --report-dir ./cninfo_reports
-# 产物：./cninfo_reports/601899_2025年报.pdf（半年报/季报改 --report-type semiannual/quarterly）
+# 步骤1：下载原始 PDF（A股，巨潮资讯）→ reports/pdf/source/a_share/{原文件名}.pdf
+python tools/a_share/stock_equity.py --code 601899 --download-report --report-type annual
+# 重复下载按 data/pdf/download_index.json 的 sha256 判定：一致直接返回，--force-download 强制重下
 
-# 步骤2：结构化提取（云端 VLM；无 Key 自动降级本地）
-python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pdf
-# 产物：reports/pdf/601899_2025年报/601899_2025年报.md + quality_report.md
+# 步骤2：查缓存（不发网络请求）
+python tools/common/pdf_extract.py markdown <pdf> --cache-status
 
-# 步骤3：目录页定位（仅 stdout，不落盘）
-python tools/common/pdf_extract.py text ./cninfo_reports/601899_2025年报.pdf --pages 0-10
+# 步骤3：结构化提取（未命中才执行；云端 VLM，无 Key 自动降级本地）
+python tools/common/pdf_extract.py markdown <pdf> --bundle --emit-json
+# 产物目录以 JSON 的 cache.target_dir 为准：{stem}.md + quality_report.md + 两个 JSON + extract_meta.json
 
-# 步骤4：按目录页码提取目标章节（分目录保存，避免覆盖全量结果）
-python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pdf --pages 40-60 --out-dir reports/pdf/601899_2025年报-ch40-60
+# 步骤4：目录页定位（仅 stdout，不落盘）
+python tools/common/pdf_extract.py text <pdf> --pages 0-10
+
+# 步骤5：按目录页码提取目标章节（自动落独立指纹目录，不与全量混淆）
+python tools/common/pdf_extract.py markdown <pdf> --bundle --emit-json --pages 40-60
 ```
 
 **流程检查点**
 
 1. 步骤1 后确认 PDF 路径存在，再进入提取。
-2. 步骤2 后先读 `quality_report.md`：`degraded=true` 或存在乱码告警页时，相关数据须回原文核对。
-3. 大文档优先用「目录页定位 → 章节提取」两步法，避免整篇重复解析。
+2. 步骤3 前必须执行步骤2：`cache.hit=true` 且 `request.page_scope` 与需求一致时直接读产物。
+3. 步骤3 后先读 `quality_report.md`：`degraded=true` 或存在乱码告警页时，相关数据须回原文核对。
+4. 大文档优先用「目录页定位 → 章节提取」两步法，避免整篇重复解析。
 
 ---
 
@@ -188,11 +225,29 @@ python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pd
 
 | 退出码 | 含义 |
 |--------|------|
-| 0 | 成功（含降级成功，`degraded=true`） |
-| 1 | 处理失败（引擎异常、配额不足、结构异常等） |
+| 0 | 成功（含降级成功，`degraded=true`；含缓存命中） |
+| 1 | 处理失败（引擎异常、配额不足、结构异常、提取锁超时等） |
 | 2 | 文件不存在 |
+| 3 | `--cache-only` 未命中 |
 
-新增字段（只增不减）：`engine`、`degraded`、`table_count`、`invalid_tables`、`review_pages`、`garbled_pages`、`quality_report`、`warnings`、`model_version`、`task_id`、`duration_ms`。
+新增字段（只增不减）：`engine`、`degraded`、`table_count`、`invalid_tables`、`review_pages`、`garbled_pages`、`quality_report`、`warnings`、`model_version`、`task_id`、`duration_ms`、`cache`。
+
+`cache` 对象：
+
+```json
+"cache": {
+  "enabled": true,
+  "hit": true,
+  "reason": "hit",
+  "fingerprint": "3f9a1c7b2d40...",
+  "target_dir": "reports/pdf/601899_2025_annual__3f9a1c7b2d40",
+  "meta_path": ".../extract_meta.json",
+  "created_at": "2026-11-11T15:20:31+08:00",
+  "source_sha256": "9d3f..."
+}
+```
+
+`reason` 取值：`hit` / `no_meta` / `schema_mismatch` / `status` / `param_drift` / `source_changed` / `artifact_broken` / `artifact_modified` / `expired` / `disabled` / `forced` / `locked`。
 
 ---
 
@@ -205,13 +260,13 @@ python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pd
 能。`auto` 自动走本地引擎并标记 `degraded=true`；此时表格结构可能不完整、疑似乱码页会进入 `garbled_pages`，不要直接把降级结果当作精确数据。
 
 **Q3：重复提取会不会读到旧结果？**
-不会。没有缓存，每次都是重新解析并覆盖同名文件；要并存多份用 `--out-dir`。
+会复用的是**同源同参**的产物（缓存命中，`cache.hit=true`）；参数或源文件任一变化都会落新指纹目录。要强制更新用 `--force`，要禁用缓存用 `--no-cache`。
 
 **Q4：表格列串行 / 出现疑似乱码怎么办？**
-先看质量报告的「列一致性」与「乱码告警页」，低于 0.80 或命中告警的页回原始 PDF 核对；确认云端可用时可只对这些页重跑（`--pages` + `--out-dir` 另存）。
+先看质量报告的「列一致性」与「乱码告警页」，低于 0.80 或命中告警的页回原始 PDF 核对；确认云端可用时可只对这些页重跑（`--pages` 会自动落独立指纹目录）。
 
 **Q5：年报超过云端单文件上限（约 200 页 / 200 MB）怎么办？**
-按章节用 `--pages` 分段提取，各自 `--out-dir` 分目录保存；不要一次性整篇上传。
+按章节用 `--pages` 分段提取，各段落独立指纹目录；不要一次性整篇上传。抽样结论不得冒充全量结论（需 `page_scope=full` 的 `ok` 产物）。
 
 ---
 
@@ -227,7 +282,8 @@ python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pd
 ```bash
 # 集成示例（financial-data）
 python tools/a_share/stock_equity.py --code 601899 --download-report
-python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pdf
+python tools/common/pdf_extract.py markdown <pdf> --cache-status            # 先查
+python tools/common/pdf_extract.py markdown <pdf> --bundle --emit-json      # 未命中再提取
 python tools/a_share/stock_financial.py --code 601899   # 交叉验证，误差>1% 须标记
 ```
 

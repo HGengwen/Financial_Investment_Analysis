@@ -366,11 +366,11 @@ python tools/common/report_audit.py verdict \
 
 ### 8.4 PDF 文档内容提取（技术类文章）
 
-文字与表格提取**首选** `tools/common/pdf_extract.py`（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR），返回失败时才回退 Poppler 工具集；**高清图像渲染提取配图仍需使用 Poppler `pdftoppm`**：
+文字与表格提取**首选** `tools/common/pdf_extract.py`（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR；**缓存优先**：先 `--cache-status`，`cache.hit=true` 时直接读 `cache.target_dir`），返回失败时才回退 Poppler 工具集；**高清图像渲染提取配图仍需使用 Poppler `pdftoppm`**：
 
 | 工具 | 功能 | 命令示例 |
 |------|------|---------|
-| `pdf_extract.py` | PDF 文字与表格提取（首选） | `python tools/common/pdf_extract.py markdown 论文.pdf --save-md --out-dir reports/pdf` |
+| `pdf_extract.py` | PDF 文字与表格提取（首选） | `python tools/common/pdf_extract.py markdown 论文.pdf --bundle --emit-json --out-dir reports/pdf` |
 | `pdftoppm` | 高清图像渲染（配图，900 DPI 起步） | `pdftoppm -png -r 900 -f {页码} 论文.pdf output/page` |
 
 详见 [PDF 文档内容提取技能](../tools-scripts/pdf-extraction.md)。

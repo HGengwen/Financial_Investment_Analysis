@@ -153,7 +153,9 @@ python tools/common/doubao_search.py "紫金矿业 A股 H股 股权结构 差异
 # 下载年报PDF（A股）
 python tools/a_share/stock_equity.py --code 601899 --download-report
 # 用pdf_extract.py提取文本（首选），返回失败时回退Poppler
-python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --save-md --out-dir reports/pdf
+
+> **缓存优先**：提取前先执行 `--cache-status`；`cache.hit=true` 且页范围一致时直接读取 `cache.target_dir`，禁止重复调用云端引擎。产物路径一律以 JSON 返回为准，不得按 `{stem}` 手工拼接。确需重跑须使用 `--force` 并在报告中注明。
+python tools/common/pdf_extract.py markdown {原文件名}.pdf --bundle --emit-json --out-dir reports/pdf
 ```
 
 **承诺兑现追踪表**：
@@ -580,7 +582,7 @@ AI无法和管理层面对面交流，但可以通过公开渠道的侧面信息
 | 股权结构数据 | `python tools/a_share/stock_equity.py --code 601899` |
 | 导出Excel | `python tools/a_share/stock_equity.py --code 601899 --export` |
 
-**文件保存位置**：默认目录 `./cninfo_reports/`，命名格式 `{股票代码}_{年份}{报告类型}.pdf`
+**文件保存位置**：默认目录 `reports/pdf/source/a_share/`，命名格式 `{原文件名}.pdf`
 
 ### 精确计算工具
 
@@ -609,13 +611,13 @@ AI无法和管理层面对面交流，但可以通过公开渠道的侧面信息
 
 ```bash
 # 分类检测 PDF 类型
-python tools/common/pdf_extract.py detect 601899_2025年报.pdf
+python tools/common/pdf_extract.py detect {原文件名}.pdf
 
 # 提取 Markdown（含表格）并写盘
-python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --save-md --out-dir reports/pdf
+python tools/common/pdf_extract.py markdown {原文件名}.pdf --bundle --emit-json --out-dir reports/pdf
 
 # 指定页码提取（先定位目录/关键章节）
-python tools/common/pdf_extract.py text 688235_2025年报.pdf --pages 0-10
+python tools/common/pdf_extract.py text {原文件名}.pdf --pages 0-10
 ```
 
 **⚠️ 汇率获取强制规范**：任何涉及汇率折算的场景，**必须首选 `python tools/common/fx_rate.py --code USDCNY,HKDCNY` 获取实时汇率**。仅当 `fx_rate.py` 返回失败时，才可回退搜索工具。

@@ -158,9 +158,9 @@
 | 工具 | 功能 | 命令示例 |
 |------|------|---------|
 | `stock_equity.py` | 下载年报/半年报/季报PDF | `python tools/a_share/stock_equity.py --code 300502 --download-report --report-type annual` |
-| `pdf_extract.py` | PDF文字与表格提取（首选） | `python tools/common/pdf_extract.py markdown cninfo_reports/300502_2024年报.pdf --save-md` |
+| `pdf_extract.py` | PDF文字与表格提取（首选） | `python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/{原文件名}.pdf --bundle --emit-json --out-dir reports/pdf` |
 
-**流程检查点**：确认PDF下载成功后，方可进行后续财报阅读分析。`pdf_extract.py` 返回失败时才回退 Poppler 工具集，详见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)。
+**流程检查点**：确认PDF下载成功后，方可进行后续财报阅读分析。**缓存优先**：先跑 `--cache-status`，`cache.hit=true` 时直接读取 `cache.target_dir`，产物路径一律以 JSON 返回为准。`pdf_extract.py` 返回失败时才回退 Poppler 工具集，详见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)。
 
 ### 精确计算工具
 

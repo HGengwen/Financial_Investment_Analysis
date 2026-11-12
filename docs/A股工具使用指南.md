@@ -55,7 +55,7 @@
 
 | 工具文件           | 功能                                                        | 命令示例                                                            |
 | ------------------ | ----------------------------------------------------------- | ------------------------------------------------------------------- |
-| `pdf_extract.py` | PDF 结构化提取（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR，不导出图片） | `python tools/common/pdf_extract.py extract 601899_2025年报.pdf` |
+| `pdf_extract.py` | PDF 结构化提取（云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR，不导出图片；默认开启提取缓存） | `python tools/common/pdf_extract.py extract reports/pdf/source/a_share/1212345678.pdf --emit-json` |
 
 ### 网络搜索工具
 
@@ -586,10 +586,12 @@ python tools/a_share/stock_equity.py --code 601899 --download-report --report-ty
 python tools/a_share/stock_equity.py --code 601899 --download-report --report-type quarterly
 ```
 
-#### 7. 指定财报保存目录
+#### 7. 指定财报保存目录 / 强制重下
 
 ```bash
-python tools/a_share/stock_equity.py --code 601899 --download-report --report-dir ./reports
+# 默认落 reports/pdf/source/a_share/；--report-dir 仅用于测试隔离，日常保持一致才能命中下载索引
+# 忽略下载索引强制重新下载（索引按 sha256 判定，一致则直接复用）
+python tools/a_share/stock_equity.py --code 601899 --download-report --force-download
 ```
 
 ### 输出示例
@@ -625,17 +627,18 @@ python tools/a_share/stock_equity.py --code 601899 --download-report --report-di
 **财报下载结果**:
 
 ```
-✅ 年报下载成功：./cninfo_reports\601899_2025年报.pdf
+✅ 年报下载成功：reports/pdf/source/a_share\1212345678.pdf
    文件大小：78123.45 KB
 ```
 
 ### 文件命名规则
 
-| 报告类型 | 文件名格式                          | 示例                      |
-| -------- | ----------------------------------- | ------------------------- |
-| 年报     | `{股票代码}_{年份}年报.pdf`       | `601899_2025年报.pdf`   |
-| 半年报   | `{股票代码}_{年份}半年报.pdf`     | `601899_2026半年报.pdf` |
-| 季报     | `{股票代码}_{年份}{季度}季报.pdf` | `601899_2026Q1季报.pdf` |
+| 项 | 规则 |
+| --- | --- |
+| 目录 | `reports/pdf/source/a_share/`（`--report-dir` 可覆盖） |
+| 文件名 | 保持下载源原名（如 `1212345678.pdf`），不做代码/年份改写 |
+| 同名冲突 | 同名但 sha256 不同 → 追加 `__{sha8}` 后缀，旧文件保留 |
+| 下载索引 | `data/pdf/download_index.json`，按 `{code}\|{year}\|{report_type}` 记录 path/size/sha256；一致即跳过下载，可随时删除重建 |
 
 ### 数据来源
 
@@ -1932,7 +1935,14 @@ python tools/common/fx_rate.py --code USDCNY --max-records 100
 
 ### 功能说明
 
-面向财报/年报等含复杂附表的 PDF 文档，采用**云端 MinerU VLM 主引擎 + 本地 PyMuPDF 降级**的双层结构：默认优先调用 MinerU 云端视觉语言模型还原版面与表格；未配置 Key 或未确认数据外发时自动降级到本地文本层解析。配合 `stock_equity.py --download-report` 下载的财报 PDF，可完成"下载 → 提取 → 分析"的自动化流程。
+面向财报/年报等含复杂附表的 PDF 文档，采用**云端 MinerU VLM 主引擎 + 本地 PyMuPDF 降级**的双层结构：默认优先调用 MinerU 云端视觉语言模型还原版面与表格；未配置 Key 或未确认数据外发时自动降级到本地文本层解析。配合 `stock_equity.py --download-report` 下载的财报 PDF，可完成"下载 → 缓存判定 → 提取 → 分析"的自动化流程。
+
+**提取缓存（默认开启）**：产物即缓存，落 `reports/pdf/{stem}__{fingerprint[:12]}/` 并附 `extract_meta.json`；同源同参重复调用直接命中，0 网络请求。方案见 `docs/dev_docs/PDF下载与提取统一缓存管理方案.md`。首次提取前先查缓存：
+
+```bash
+python tools/common/pdf_extract.py markdown <pdf> --cache-status   # hit=true 直接读 cache.target_dir
+python tools/common/pdf_extract.py markdown <pdf> --cache-only     # 未命中退出码 3
+```
 
 **能力边界**:
 
@@ -1955,7 +1965,7 @@ python tools/common/fx_rate.py --code USDCNY --max-records 100
 | `detect` | 快速分类（`text_based`/`mixed`/`scanned`），返回总页数、建议云端解析页、疑似乱码页 | 否 |
 | `text` | 提取纯文本，仅放 `data.content` | 否 |
 | `markdown` | 提取含表格的 Markdown，可选写盘、目录包、质量报告、结构化 JSON | 视参数 |
-| `all` | 依次执行分类 + 纯文本 + Markdown | 视 `--save-md` |
+| `all` | 依次执行分类 + 纯文本 + Markdown | 视 `--save-md` / `--bundle` |
 | `extract` | 一步产出目录包（正文 Markdown + 质量报告），可选结构化 JSON | 是 |
 | `diagnose` | 诊断引擎路由与前置条件（Key、上传确认、PyMuPDF 版本等），不上传、不消耗配额 | 否 |
 | `usage` | 查询 MinerU 云端配额与可用性 | 否 |
@@ -2002,19 +2012,16 @@ python tools/common/pdf_extract.py text 601899_2025年报.pdf --pages 0-5
 
 ```bash
 # 全量提取（仅 stdout）
-python tools/common/pdf_extract.py markdown 601899_2026半年报.pdf
+python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/1212345678.pdf
 
-# 写盘为 reports/pdf/{stem}.md
-python tools/common/pdf_extract.py markdown 601899_2026半年报.pdf --save-md
+# 日常推荐：目录包 + 质量报告 + 结构化 JSON（缓存默认命中）
+python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/1212345678.pdf --bundle --emit-json
 
-# 写入目录包 + 质量报告（需同时加 --save-md 才会写正文）
-python tools/common/pdf_extract.py markdown 601899_2026半年报.pdf --bundle --save-md --quality-report
+# 等价写法（extract 默认开启目录包）
+python tools/common/pdf_extract.py extract reports/pdf/source/a_share/1212345678.pdf --emit-json
 
-# 额外输出 content_list.json / document.json（隐含 --bundle）
-python tools/common/pdf_extract.py markdown 601899_2026半年报.pdf --emit-json --save-md
-
-# 指定页（0 索引，支持区间与混合写法）
-python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --pages 0-5,10
+# 指定页（0 索引，支持区间与混合写法；子集自动落独立指纹目录）
+python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/1212345678.pdf --pages 40-60
 ```
 
 **输出示例**:
@@ -2034,10 +2041,11 @@ python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --pages 0-5,10
     "processing_time_ms": 18422,
     "length": 3210,
     "content": "| 项目 | 本期 | 上期 |\n|---|---|---|\n| ... |",
-    "file": "F:\\Financial_Investment_Analysis\\reports\\pdf\\601899_2026半年报.md",
-    "quality_report": null
+    "file": "F:\\Financial_Investment_Analysis\\reports\\pdf\\1212345678__3f9a1c7b2d40\\1212345678.md",
+    "quality_report": null,
+    "cache": {"enabled": true, "hit": false, "reason": "no_meta", "fingerprint": "3f9a1c7b2d40...", "target_dir": "...\\1212345678__3f9a1c7b2d40"}
   },
-  "meta": {"tool": "pdf_extract", "command": "markdown", "pdf": "601899_2026半年报.pdf"}
+  "meta": {"tool": "pdf_extract", "command": "markdown", "pdf": "1212345678.pdf"}
 }
 ```
 
@@ -2045,7 +2053,7 @@ python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --pages 0-5,10
 
 ```bash
 # 分类 + 纯文本 + Markdown，Markdown 写盘
-python tools/common/pdf_extract.py all 601899_2026半年报.pdf --save-md
+python tools/common/pdf_extract.py all reports/pdf/source/a_share/1212345678.pdf --bundle --emit-json
 ```
 
 **输出说明**（`data` 含 `classify`/`text`/`markdown` 三个子块）:
@@ -2068,13 +2076,13 @@ python tools/common/pdf_extract.py all 601899_2026半年报.pdf --save-md
 #### 5. 目录包提取（推荐入口）
 
 ```bash
-python tools/common/pdf_extract.py extract 601899_2025年报.pdf
+python tools/common/pdf_extract.py extract reports/pdf/source/a_share/1212345678.pdf
 
 # 附带结构化 JSON
-python tools/common/pdf_extract.py extract 601899_2025年报.pdf --emit-json
+python tools/common/pdf_extract.py extract reports/pdf/source/a_share/1212345678.pdf --emit-json
 ```
 
-默认产出 `reports/pdf/601899_2025年报/601899_2025年报.md` 与 `quality_report.md`；stdout 返回响应 JSON，`data.file` / `data.quality_report` 为绝对路径。
+默认产出 `reports/pdf/1212345678__{fingerprint12}/` 下的 `1212345678.md`、`quality_report.md`（`--emit-json` 时另有 `content_list.json` / `document.json`）与 `extract_meta.json`；stdout 返回响应 JSON，`data.file` / `data.quality_report` / `cache.target_dir` 为绝对路径。
 
 #### 6. 引擎诊断
 
@@ -2097,30 +2105,34 @@ python tools/common/pdf_extract.py usage
 
 | 参数 | 适用子命令 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `<pdf>` | 除 `usage` 外全部 | 必填 | PDF 文件路径 |
-| `--pages` / `--page-range` | text / markdown / all / extract | 全部页 | `--pages` 用 **0 索引**（如 `0-5,10`）；`--page-range` 用 **1 基区间**（如 `1-6,11`），两者互斥 |
-| `--engine` | detect / text / markdown / all / extract / diagnose | `auto` | `auto` / `mineru` / `local` |
+| `<pdf>` | 除 `usage` 外全部 | 必填 | PDF 文件路径（下载层默认落 `reports/pdf/source/a_share/`） |
+| `--pages` / `--page-range` | text / markdown / all / extract | 全部页 | `--pages` 用 **0 索引**（如 `0-5,10`）；`--page-range` 用 **1 基区间**（如 `1-6,11`），两者互斥；规范化后参与缓存指纹 |
+| `--engine` | detect / text / markdown / all / extract / diagnose | `auto` | `auto` / `mineru` / `local`；**实际引擎参与指纹**，云端与本地产物互不复用 |
 | `--ack-upload` | 同上 | 关闭 | 本次显式确认允许上传 PDF（等价 `PDF_EXTRACT_UPLOAD_ACK=true`） |
-| `--save-md` | markdown / all | 关闭 | 是否将 Markdown 写盘为 md 文件 |
-| `--bundle` | markdown | 关闭 | 写入目录包（含质量报告） |
-| `--emit-json` | markdown / extract | 关闭 | 输出 `content_list.json` / `document.json`（markdown 下隐含 `--bundle`） |
-| `--quality-report` | markdown | 关闭 | 额外输出质量报告，`--bundle` 时自动开启 |
-| `--out-dir` | markdown / all / extract | `reports/pdf` | 输出根目录 |
+| `--save-md` | markdown / all | 关闭 | 写盘 Markdown 单文件（旧接口，产物仍落指纹目录） |
+| `--bundle` | markdown / all | 关闭 | 写入目录包（含质量报告） |
+| `--emit-json` | markdown / all / extract | 关闭 | 输出 `content_list.json` / `document.json`（markdown / all 下隐含 `--bundle`） |
+| `--quality-report` | markdown / all | 关闭 | 额外输出质量报告，`--bundle` 时自动开启 |
+| `--out-dir` | markdown / all / extract | `reports/pdf` | 输出根目录；产物目录恒为 `{out-dir}/{stem}__{fingerprint[:12]}` |
+| `--force` | markdown / all / extract | 关闭 | 忽略命中强制重跑（覆盖同指纹目录） |
+| `--no-cache` | markdown / all / extract | 关闭 | 本次既不读也不写缓存（不生成元数据与索引） |
+| `--cache-only` | markdown / all / extract | 关闭 | 只查缓存；未命中退出码 3 |
+| `--cache-status` | markdown / all / extract | 关闭 | 只输出命中信息（`hit`/`reason`/`meta`/`path`），不提取、不落盘 |
 
-> `detect` / `usage` 不接受引擎与页码参数。
+> `detect` / `usage` 不接受引擎、页码与缓存参数。
 
 ### 输出路径
 
-默认根目录为工作区根目录下的 `reports/pdf/`（与源 PDF 所在目录无关）；文件名以源 PDF 的 `stem` 为基准，页码子集不改写文件名，需要与全量结果并存时用 `--out-dir` 另置目录。
+默认根目录为工作区根目录下的 `reports/pdf/`；产物目录恒为 `{stem}__{fingerprint[:12]}/`：
 
-| 场景 | 命令 | 产物 |
-| --- | --- | --- |
-| 默认单文件 | `markdown <pdf> --save-md` | `reports/pdf/{stem}.md` |
-| 仅质量报告 | `markdown <pdf> --save-md --quality-report` | `reports/pdf/{stem}.md` + `reports/pdf/{stem}.quality_report.md` |
-| 目录包 | `markdown <pdf> --bundle --save-md` | `reports/pdf/{stem}/{stem}.md` + `reports/pdf/{stem}/quality_report.md` |
-| 目录包 + JSON | `extract <pdf> --emit-json` | 上述两份 + `content_list.json` + `document.json` |
+| 文件 | 说明 |
+| --- | --- |
+| `{stem}.md` | 正文 Markdown（无图片引用） |
+| `quality_report.md` | 质量报告（命中校验要求存在） |
+| `content_list.json` / `document.json` | 结构化产物（`--emit-json`） |
+| `extract_meta.json` | 元数据（缓存命中的唯一事实来源） |
 
-不生成 `assets/` 目录，Markdown 中不含任何图片引用。
+`{stem}` 优先取业务键 `{code}_{year}_{report_type}`（由 `data/pdf/download_index.json` 反查），否则取源文件名；全量与默认参数同样带指纹，页码子集自动落独立目录，不存在"默认参数省略指纹"的特例。不生成 `assets/` 目录，Markdown 中不含任何图片引用。
 
 ### 质量报告
 
@@ -2145,27 +2157,30 @@ python tools/common/pdf_extract.py usage
 ### 与财报下载工具配合
 
 ```bash
-# 1. 下载财报 PDF（见"五、stock_equity.py"）
-python tools/a_share/stock_equity.py --code 601899 --download-report --report-type annual --report-dir ./cninfo_reports
+# 1. 下载财报 PDF（见"五、stock_equity.py"）→ reports/pdf/source/a_share/{原文件名}.pdf
+python tools/a_share/stock_equity.py --code 601899 --download-report --report-type annual
 
-# 2. 目录包提取（正文 + 质量报告）
-python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pdf
+# 2. 查缓存（不发网络请求）
+python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/1212345678.pdf --cache-status
 
-# 3. 目录页定位（仅 stdout，不落盘）
-python tools/common/pdf_extract.py text ./cninfo_reports/601899_2025年报.pdf --pages 0-10
+# 3. 目录包提取（正文 + 质量报告 + 元数据），路径以返回的 cache.target_dir 为准
+python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/1212345678.pdf --bundle --emit-json
 
-# 4. 章节子集提取
-python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pdf --pages 40-60 --out-dir reports/pdf/601899_2025年报-ch40-60
+# 4. 目录页定位（仅 stdout，不落盘）
+python tools/common/pdf_extract.py text reports/pdf/source/a_share/1212345678.pdf --pages 0-10
+
+# 5. 章节子集提取（自动落独立指纹目录，不与全量混淆）
+python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/1212345678.pdf --bundle --emit-json --pages 40-60
 ```
 
 ### 注意事项
 
 1. **依赖**：本地引擎依赖 `pymupdf`，云端引擎依赖 `httpx`；缺依赖时返回可执行提示（`fallback_cmd`）
 2. **云端鉴权**：需配置 `MINERU_API_KEY` 并确认数据外发（`PDF_EXTRACT_UPLOAD_ACK=true` 或 `--ack-upload`）；未确认时 `auto` 自动走本地
-3. **年报体积**：A股年报通常 300+ 页，超过云端单任务页数上限时分段提取（`--pages` 配合 `--out-dir`）
+3. **年报体积**：A股年报通常 300+ 页，超过云端单任务页数上限时分段提取（`--pages`，各段落独立指纹目录）
 4. **扫描件**：本地引擎无 OCR，纯扫描页只能由云端 VLM 还原；无 Key 场景下这些页会留空并触发告警
-5. **重复运行**：产物按同名覆盖；需保留多份结果时用 `--out-dir` 分目录
-6. **测试文件**：单元测试 `tests/common/test_pdf_extract.py`，集成测试 `tests/common/test_pdf_extract_integration.py`
+5. **缓存与重跑**：同源同参重复调用命中缓存（0 网络请求）；要更新用 `--force`，要禁用用 `--no-cache`；`degraded` 产物只能被本地请求命中，云端恢复后会自动落新指纹目录
+6. **测试文件**：缓存单测 `tests/common/test_pdf_cache.py`，单元测试 `tests/common/test_pdf_extract.py`，集成测试 `tests/common/test_pdf_extract_integration.py`
 
 ---
 
@@ -2451,17 +2466,18 @@ python tools/common/commodity_price.py --code cu --max-records 5
 ### 场景8: 提取财报PDF文字与附表
 
 ```bash
-# 下载财报 PDF（见"五、stock_equity.py"）
+# 下载财报 PDF（见"五、stock_equity.py"）→ reports/pdf/source/a_share/{原文件名}.pdf
 python tools/a_share/stock_equity.py --code 601899 --download-report
 
 # 分类检测（判断 PDF 类型、总页数、建议云端解析页）
-python tools/common/pdf_extract.py detect cninfo_reports/601899_2025年报.pdf
+python tools/common/pdf_extract.py detect reports/pdf/source/a_share/1212345678.pdf
 
-# 目录包提取（正文 Markdown + 质量报告）
-python tools/common/pdf_extract.py extract cninfo_reports/601899_2026半年报.pdf
+# 查缓存 + 目录包提取（正文 + 质量报告 + 元数据；命中时 0 网络请求）
+python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/1212345678.pdf --cache-status
+python tools/common/pdf_extract.py extract reports/pdf/source/a_share/1212345678.pdf --emit-json
 
-# 章节子集提取（大年报按段处理）
-python tools/common/pdf_extract.py extract cninfo_reports/601899_2025年报.pdf --pages 40-60 --out-dir reports/pdf/601899_2025年报-ch40-60
+# 章节子集提取（大年报按段处理，自动落独立指纹目录）
+python tools/common/pdf_extract.py extract reports/pdf/source/a_share/1212345678.pdf --pages 40-60
 ```
 
 ### 场景9: 获取国际货币汇率

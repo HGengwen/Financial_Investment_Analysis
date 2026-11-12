@@ -21,7 +21,7 @@ disable-model-invocation: true
 | [web-search-tools.md](./web-search-tools.md) | 网络信息搜索（v3.0 五工具） | `anysearch.py`（A股投研首选）、`doubao_search.py`（实时资讯首选）、`exa_search.py`（美股深度研究首选）、`tavily_search.py`（港美股辅源）、`web_search.py`（仅兜底） |
 | [report-audit.md](./report-audit.md) | 报告审核与抽检 | `report_audit.py`（15%随机抽样、准出/打回判决） |
 | [global-constraints.md](./global-constraints.md) | 全局约束规范 | 误差处理规则、股价复权规范、七条核心约束 |
-| [pdf-extraction.md](./pdf-extraction.md) | PDF文档提取 | `pdf_extract.py`（PDF 结构化提取：云端 MinerU VLM + 本地 PyMuPDF 降级，无 OCR，不导出图片） |
+| [pdf-extraction.md](./pdf-extraction.md) | PDF文档提取 | `pdf_extract.py`（PDF 结构化提取：云端 MinerU VLM + 本地 PyMuPDF 降级，无 OCR，不导出图片；**默认开启提取缓存**，产物落 `reports/pdf/{stem}__{fingerprint12}/` 并附 `extract_meta.json`） |
 | [annual-report-parser.md](./annual-report-parser.md) | 年报结构化抽取（mid-trend-tech-screen 阶段四） | `annual_report_parser.py`（从年报 markdown 定向抽员工/子公司/研发/收入分部/新品/供应链/治理 JSON） |
 | [in-research-scan.md](./in-research-scan.md) | 在研重大项目信息获取（mid-trend-tech-screen R8 数据源） | `in_research_scan.py`（gov/patent/bidding/academic/investor/website/research 多渠道一键扫描 + 年报解析，供 `score --r8` 填写） |
 | [trend-tech-screen.md](./trend-tech-screen.md) | 景气趋势筛选打分引擎（mid-trend-tech-screen） | `trend_tech_screen.py`（五维打分 + 地缘修正 + 技术面止损 + **R8在研评分** + 评级 + 反证清单，批量两轮） |

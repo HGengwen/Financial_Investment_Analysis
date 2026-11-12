@@ -121,7 +121,7 @@ python tools/common/report_audit.py verdict \
 | `tools/a_share/stock_equity.py` | A股股权结构 + 年报下载（`--download-report`） |
 | `tools/hk_stock/stock_financial.py` | 港股财务指标（含股权结构） |
 | `tools/us_stock/stock_info.py` | 美股信息查询 |
-| `tools/common/pdf_extract.py` | 年报 PDF 提取管理层承诺/战略发言（首选，OCR 回退） |
+| `tools/common/pdf_extract.py` | 年报 PDF 提取管理层承诺/战略发言（首选，云端 VLM + 本地降级，无 OCR；命令 `markdown --bundle --emit-json --out-dir reports/pdf`，先 `--cache-status` 预检，命中直接读 `cache.target_dir`） |
 | `tools/common/financial_rigor.py` | 精确金融计算（ROIC、估值校验） |
 | `tools/common/fx_rate.py` | 实时汇率（A/H 溢价率折算） |
 | `tools/common/report_audit.py` | 报告数据抽检 |

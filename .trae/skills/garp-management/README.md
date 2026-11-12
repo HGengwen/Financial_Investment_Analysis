@@ -126,7 +126,7 @@
 | 市场 | 行情/财务 | 股权/治理 |
 | --- | --- | --- |
 | **A 股** | `tools/a_share/stock_financial.py`、`stock_quote.py` | `tools/a_share/stock_equity.py`、`annual_report_parser.py` 治理字段 |
-| **港股** | `tools/hk_stock/stock_financial.py`、`stock_quote.py` | `tools/common/hk_stock_cache.py`、年报 PDF + `pdf_extract.py` |
+| **港股** | `tools/hk_stock/stock_financial.py`、`stock_quote.py` | `tools/common/hk_stock_cache.py`、年报 PDF + `pdf_extract.py`（`markdown --bundle --emit-json --out-dir reports/pdf`，先 `--cache-status` 预检） |
 | **美股** | `tools/us_stock/stock_financial.py`、`stock_quote.py` | SEC filings（`exa_search`）、`us_stock_cache.py` |
 | **通用** | `financial_rigor.py`（ROIC/WACC/增量 ROIC/calc）、`governance_data.py`（三评分器）、`in_research_scan.py` | 搜索五工具（`anysearch` / `doubao_search` / `exa_search` / `tavily_search` / `web_search`） |
 

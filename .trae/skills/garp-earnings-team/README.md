@@ -76,7 +76,7 @@
 
 1. **确认日期与市场**：`date` 实测撰写日；凭 `stock_info.py --search {公司名}` 识别 A 股 / 港股 / 美股与代码。
 2. **A 股刚性前置**：`stock_equity.py --code {代码} --download-report --report-type {annual|semiannual|quarterly}` 下载财报 PDF，**确认成功**后方可启动 5 个研究 Agent。
-3. **一手资料准备**：`pdf_extract.py markdown` 提取（失败回退 Poppler）→ 年报走 `annual_report_parser.py --output-json` → 搜索五工具补齐上季数据与电话会纪要 → 评定**资料可得性 A / B / C**并**显式告知全部 5 个 Agent**。
+3. **一手资料准备**：`pdf_extract.py markdown` 提取（先 `--cache-status` 预检，命中直接读 `cache.target_dir`；失败回退 Poppler）→ 年报走 `annual_report_parser.py --output-json` → 搜索五工具补齐上季数据与电话会纪要 → 评定**资料可得性 A / B / C**并**显式告知全部 5 个 Agent**。
 
 ---
 
@@ -305,7 +305,7 @@ reports/{公司名}/
 
 | 用途 | 工具 | 命令 |
 | --- | --- | --- |
-| PDF 提取（首选，失败回退 Poppler） | `tools/common/pdf_extract.py` | `python tools/common/pdf_extract.py markdown {pdf} --save-md --out-dir reports/pdf` |
+| PDF 提取（首选，先 `--cache-status` 预检，失败回退 Poppler） | `tools/common/pdf_extract.py` | `python tools/common/pdf_extract.py markdown {pdf} --bundle --emit-json --out-dir reports/pdf` |
 | 年报定向抽取 | `tools/common/annual_report_parser.py` | `python tools/common/annual_report_parser.py {年报}.md --output-json` |
 | 精确算术（**禁 LLM 心算**） | `tools/common/financial_rigor.py` | `python tools/common/financial_rigor.py verify-valuation ...` |
 | 治理 / 股权 / 管理层持股 | `tools/specialized/governance_data.py` | 引 `garp-management` 结论 |

@@ -114,7 +114,7 @@
 | :--: | --- | --- |
 | 1 | **展示五角色团队框架**（五 Agent 职责表 + Team Lead 定位）并确认 | 团队结构确认 |
 | 2 | **信息丰富度评估**（A/B/C + C 级第一性原理五问 + 偏见自查五问；结果告知每个 Agent） | 评级结论（写入报告开头） |
-| 3 | **A 股财报原文下载前置**（`stock_equity.py --download-report`；**下载成功后方可启动 Agent**） | PDF 落盘 + 提取（`pdf_extract.py` / `annual_report_parser.py`） |
+| 3 | **A 股财报原文下载前置**（`stock_equity.py --download-report`；**下载成功后方可启动 Agent**） | PDF 落盘 + 提取（`pdf_extract.py` 先 `--cache-status` 预检，命中读 `cache.target_dir` / `annual_report_parser.py`） |
 | 4 | **五 Agent 并行启动**（**同一条消息 5 次调用**）：欧奈尔 / 林奇 / 郑希 / 李进 / **费雪** | 5 份分维度报告 |
 | 5 | **实时跟踪进度**（五维进度条 + 每份报告展示 3~5 条核心发现） | 进度展示 |
 | 6 | **Team Lead 综合研判**：五维评分总表 + 共识/矛盾/忽略角落 + **三大收口** + 五大矛盾 + 十一节落盘 | 最终报告 |
@@ -247,7 +247,7 @@ python tools/common/report_audit.py verdict \
 | `tools/specialized/macro_calibrator.py` | `stage` / `data` / `calibrate`——**本技能只读透传，不判阶段** |
 | `tools/specialized/in_research_scan.py` | `scan` / `list` / `pipeline-npv`（Agent 4 科研转化 + Agent 5 质化） |
 | `tools/common/financial_rigor.py` | 17 子命令（`verify-market-cap` / `verify-valuation` / `cross-validate` / `calc` / `three-scenario` / `peg` / `roic` / `incremental-roic` / `wacc` / `rule-of-40` / `ev-sales` / `adjusted-peg` / `implied-growth` / `dcf` / `pe-percentile` 等） |
-| `tools/common/pdf_extract.py` / `annual_report_parser.py` | PDF 提取与年报结构化抽取 |
+| `tools/common/pdf_extract.py` / `annual_report_parser.py` | PDF 提取与年报结构化抽取（`markdown --bundle --emit-json --out-dir reports/pdf`，先 `--cache-status` 预检） |
 | `tools/common/commodity_price.py` / `fx_rate.py` | 大宗商品价格 / 汇率 |
 | `tools/common/report_audit.py` | 数据抽检准出 |
 

@@ -61,7 +61,7 @@
 ```
 /earnings-review 紫金矿业 2024年报
 ```
- 使用 `stock_equity.py --download-report` 获取年报 PDF，再用 `pdf_extract.py extract` 提取关键内容后精读分析
+ 使用 `stock_equity.py --download-report` 获取年报 PDF，再用 `pdf_extract.py markdown` 提取关键内容后精读分析
 
 ---
 
@@ -142,7 +142,7 @@
 | A股 | `tools/a_share/stock_financial.py` | 财务指标（ROE、毛利率等） | `python tools/a_share/stock_financial.py --code 601899` |
 | A股 | `tools/a_share/stock_quote.py` | 历史股价与实时行情 | `python tools/a_share/stock_quote.py --code 601899` |
 | A股 | `tools/a_share/stock_equity.py` | A股财报 PDF 下载 | `python tools/a_share/stock_equity.py --code 601899 --download-report` |
-| A股 | `tools/common/pdf_extract.py` | PDF 结构化提取（云端 VLM 为主，本地降级，无 OCR） | `python tools/common/pdf_extract.py extract ./cninfo_reports/601899_2025年报.pdf` |
+| A股 | `tools/common/pdf_extract.py` | PDF 结构化提取（云端 VLM 为主，本地降级，无 OCR） | `python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/{原文件名}.pdf --bundle --emit-json --out-dir reports/pdf` |
 | 港股 | `tools/hk_stock/stock_financial.py` | 港股信息与财务指标 | `python tools/hk_stock/stock_financial.py --financial 00700` |
 | 港股 | `tools/hk_stock/stock_quote.py` | 港股历史K线 | `python tools/hk_stock/stock_quote.py --code 00700` |
 | 美股 | `tools/us_stock/stock_info.py` | 美股信息查询 | `python tools/us_stock/stock_info.py --search Apple` |
@@ -161,7 +161,7 @@
 
 ### 财报下载工具（A股专用）
 
-财报精读的核心数据来源是一手财报PDF。A股使用 `stock_equity.py --download-report` 下载原始 PDF，再用 `pdf_extract.py extract` 结构化提取（详见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)）：
+财报精读的核心数据来源是一手财报PDF。A股使用 `stock_equity.py --download-report` 下载原始 PDF，再用 `pdf_extract.py markdown` 结构化提取（详见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)）：
 
 | 功能 | 命令示例 |
 |------|---------|
@@ -170,17 +170,19 @@
 | 获取季报 | `python tools/a_share/stock_equity.py --code 601899 --download-report --report-type quarterly` |
 | 股权结构数据 | `python tools/a_share/stock_equity.py --code 601899` |
 
-**文件保存位置**：统一保存到 `./cninfo_reports/` 目录，命名格式：`{股票代码}_{年份}{报告类型}.pdf`
+**文件保存位置**：统一保存到 `reports/pdf/source/a_share/` 目录，文件名为下载源原名（如 `1212345678.pdf`），同名不同内容追加 `__{sha8}` 后缀
 
 **流程检查点**：确认 `stock_equity.py` 输出的 PDF 路径存在后，方可进行后续的财报阅读分析。
 
-### PDF文档阅读工具（首选 pdf_extract.py extract）
+### PDF文档阅读工具（首选 pdf_extract.py markdown）
 
-提取文字与表格**首选** `pdf_extract.py extract`（云端 MinerU VLM 为主，无 Key/网络失败时自动降级本地 PyMuPDF 并标记 `degraded=true`；无 OCR、不导出图片）：
+提取文字与表格**首选** `pdf_extract.py markdown`（云端 MinerU VLM 为主，无 Key/网络失败时自动降级本地 PyMuPDF 并标记 `degraded=true`；无 OCR、不导出图片）：
 
 | 工具 | 功能 | 命令示例 |
 |------|------|---------|
-| `pdf_extract.py extract` | PDF 结构化提取（云端 VLM，无 OCR） | `python tools/common/pdf_extract.py extract ./cninfo_reports/002465_2025年报.pdf` |
+| `pdf_extract.py markdown` | PDF 结构化提取（云端 VLM，无 OCR） | `python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/{原文件名}.pdf --bundle --emit-json --out-dir reports/pdf` |
+
+**缓存优先**：提取前先跑 `--cache-status`，`cache.hit=true` 时直接读取 `cache.target_dir`，禁止重复调用云端引擎；产物路径一律以 JSON 返回为准，确需重跑加 `--force`。
 
 **输出路径与质量报告字段详见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)。**
 

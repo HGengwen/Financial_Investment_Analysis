@@ -143,11 +143,13 @@ python tools/a_share/stock_equity.py --code 601899 --download-report --report-ty
 ```
 
 **下载的财报保存位置**：
-- 默认目录：`./cninfo_reports/`
-- 文件命名：`{股票代码}_{年份}{报告类型}.pdf`
-- 示例：`601899_2025年报.pdf`
+- 默认目录：`reports/pdf/source/a_share/`
+- 文件命名：`{原文件名}.pdf`
+- 示例：`{原文件名}.pdf`
 
 **从下载的年报中提取管理层承诺**（首选 `pdf_extract.py`，返回失败时才回退 Poppler，详见"工具使用指南"）：
+
+> **缓存优先**：提取前先执行 `--cache-status`；`cache.hit=true` 且页范围一致时直接读取 `cache.target_dir`，禁止重复调用云端引擎。产物路径一律以 JSON 返回为准，不得按 `{stem}` 手工拼接。确需重跑须使用 `--force` 并在报告中注明。
 
 | # | 时间 | 承诺内容 | 承诺场合 | 兑现情况 | 评价 |
 |---|------|---------|---------|---------|------|
@@ -467,7 +469,7 @@ AI无法和管理层面对面交流，但可以通过公开渠道的侧面信息
 | 股权结构数据 | `python tools/a_share/stock_equity.py --code 601899` |
 | 导出Excel | `python tools/a_share/stock_equity.py --code 601899 --export` |
 
-**文件保存位置**：默认目录 `./cninfo_reports/`，命名格式 `{股票代码}_{年份}{报告类型}.pdf`
+**文件保存位置**：默认目录 `reports/pdf/source/a_share/`，命名格式 `{原文件名}.pdf`
 
 **返回数据包括**：前十大股东、前十大流通股东、股本结构历史变动、公司基础信息、A股与H股股本占比（A+H股公司）
 
@@ -521,13 +523,13 @@ AI无法和管理层面对面交流，但可以通过公开渠道的侧面信息
 **首选工具**：
 ```bash
 # 分类检测 PDF 类型
-python tools/common/pdf_extract.py detect 601899_2025年报.pdf
+python tools/common/pdf_extract.py detect {原文件名}.pdf
 
 # 提取 Markdown（含表格）并写盘
-python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --save-md --out-dir reports/pdf
+python tools/common/pdf_extract.py markdown {原文件名}.pdf --bundle --emit-json --out-dir reports/pdf
 
 # 指定页码提取（先定位目录/关键章节）
-python tools/common/pdf_extract.py text 688235_2025年报.pdf --pages 0-10
+python tools/common/pdf_extract.py text {原文件名}.pdf --pages 0-10
 ```
 
 **回退工具（Poppler 工具集，仅当 pdf_extract.py 返回失败时使用）**：
@@ -545,22 +547,22 @@ python tools/common/pdf_extract.py text 688235_2025年报.pdf --pages 0-10
 python tools/a_share/stock_equity.py --code 601899 --download-report
 
 # 2（首选）：用 pdf_extract.py 分类检测 PDF 类型
-python tools/common/pdf_extract.py detect 601899_2025年报.pdf
+python tools/common/pdf_extract.py detect {原文件名}.pdf
 # text_based → 文本版PDF；scanned/mixed 或 scanned=true → 扫描版PDF
 
 # 3（首选）：提取 Markdown 并搜索管理层承诺与战略发言
-python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --save-md --out-dir reports/pdf
+python tools/common/pdf_extract.py markdown {原文件名}.pdf --bundle --emit-json --out-dir reports/pdf
 
 # 3（指定页码）：章节较多时用 --pages 只解析关键页
-python tools/common/pdf_extract.py text 601899_2025年报.pdf --pages 0-10
+python tools/common/pdf_extract.py text {原文件名}.pdf --pages 0-10
 
 # 3回退：若 pdf_extract.py 返回失败，回退 Poppler
-pdftotext -layout 601899_2025年报.pdf 601899_2025年报.txt
-grep -n "承诺\|计划\|目标\|未来三年" 601899_2025年报.txt | head -20
-grep -n "战略\|行业趋势\|竞争格局" 601899_2025年报.txt | head -20
+pdftotext -layout {原文件名}.pdf {原文件名}.txt
+grep -n "承诺\|计划\|目标\|未来三年" {原文件名}.txt | head -20
+grep -n "战略\|行业趋势\|竞争格局" {原文件名}.txt | head -20
 
 # 4. 扫描版PDF处理（图像格式，无法直接提取文本）
-pdftoppm -png -r 300 601899_2025年报.pdf output/page
+pdftoppm -png -r 300 {原文件名}.pdf output/page
 ```
 
 **注意事项**：

@@ -12,8 +12,8 @@
   - `us_stock/` — 美股数据工具（yfinance）
   - `common/` — 通用工具（金融计算、长期折现估值、搜索、汇率、PDF提取、年报解析、动量计算、三市场数据缓存、报告审核等）
   - `specialized/` — 专用工具（景气趋势打分、在研项目扫描、动量回测、晨星公允价值）
-- `reports/` — 研究报告输出（工作区根目录，含个股/行业/bottleneck-map/trend-screen/pdf 等子目录）
-- `data/` — 本地数据缓存（三市场财务数据、A股代码/行业、板块截面，由 common/*_cache 模块自动维护）
+- `reports/` — 研究报告输出（工作区根目录，含个股/行业/bottleneck-map/trend-screen/pdf 等子目录）；`reports/pdf/source/a_share/` 存下载原文（保留源文件名），`reports/pdf/{stem}__{fingerprint12}/` 存提取产物包
+- `data/` — 本地数据缓存（三市场财务数据、A股代码/行业、板块截面，由 common/*_cache 模块自动维护）；`data/pdf/` 存提取索引 `extract_index.json`、下载索引 `download_index.json` 与 `.locks/`
 - `research/` — 投资思想与理念研究文档（四位投资大师理念、个人投资者中长期投资思想）
 - `refs/` — 参考资料（搜索服务对比、技能配套参考文档）
 - `.trae/skills/` — 投研技能文件（65 个 SKILL.md + README.md，另有 `tools-scripts/` 工具使用参考文档）
@@ -187,6 +187,7 @@
 - **技能修改**：修改 `.trae/skills/` 下的技能文件即可生效，无需额外同步脚本
 - **配置文件**：`.env` 存放 API 密钥与工具参数（如 `FX_MAX_RECORDS_HARD_LIMIT`、`STOCK_CACHE_TTL_DAYS`、`ANYSEARCH_API_KEY`、`VOLC_AK/SK`、`EXA_API_KEY` 等），工具启动时自动加载；新增配置项同步写入 `.env.example`。PDF 提取相关键：`MINERU_API_KEY`（云端 VLM 鉴权）、`MINERU_API_URL`（默认 `https://mineru.net/api/v4`）、`PDF_EXTRACT_ENGINE`（`auto`/`mineru`/`local`）、`PDF_EXTRACT_UPLOAD_ACK`（数据外发确认，未置 true 时 `auto` 降级本地）
 - **数据缓存**：三市场财务数据、A股代码/行业、板块截面均落地 `data/` 目录（TTL 内免网络调用，过期自动刷新，失败降级旧缓存 hit→refresh→stale）
+- **PDF 下载与提取缓存**：财报 PDF 原始文件统一落 `reports/pdf/source/a_share/`（保持下载源原名，`data/pdf/download_index.json` 按 sha256 判定是否重下）；提取产物落 `reports/pdf/{stem}__{fingerprint[:12]}/` 并附 `extract_meta.json`，同源同参重复调用命中缓存、0 网络请求。提取前先跑 `python tools/common/pdf_extract.py markdown <pdf> --cache-status`，产物路径一律以 JSON 的 `cache.target_dir` 为准，禁止按 `{stem}` 手工拼路径；确需重跑加 `--force`，禁用缓存用 `--no-cache`。方案见 [PDF下载与提取统一缓存管理方案](docs/dev_docs/PDF下载与提取统一缓存管理方案.md)
 - **东财闸门（并发前置）**：并行启动多个子代理前先跑 `python tools/common/em_gate.py status`，读 `data.allowed` / `data.circuit`；`allowed=false` 或 `circuit=open` 时改串行或延后盘后。工具被闸门拒绝时统一输出 `success=false` + `meta.gate` + 可执行 `fallback_cmd`，不得伪造成功数据（详见 [AKShare东方财富反爬限流改进方案](docs/dev_docs/AKShare东方财富反爬限流改进方案.md) §3.3~§3.4）
 - **推送前**：询问用户是否需要推送到 GitHub；推送前务必 `git pull --rebase`
 - **文件落盘纪律**：修改既有文件一律走**确定性写入范式**，不依赖 `Edit` 工具单次调用——本项目多次出现「`Edit` 返回成功但**未落盘**」的静默失败。范式四步：① `read_bytes()` 读入并解码；② 断言**无 BOM**、行尾与目标一致；③ 断言**新串不存在**（防重复写入）、**锚点计数 = 1**（防误替换）；④ 写入后**立即回读断言**（字节数 / 行数 / 关键锚点）。整文件重写（`Write`）可能引入 **CRLF** 与**超长截断**（约 850~900 行以上易不落盘），须事后归一与校验；临时脚本一律用后即删。

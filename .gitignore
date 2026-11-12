@@ -13,7 +13,8 @@ qoder.md
 
 # 导出报表文件夹
 reports/
-cninfo_reports/
+# 财报 PDF 原始文件（下载层写入，单份可达 80MB，不入库）
+reports/pdf/source/
 
 #参考文档
 refs/

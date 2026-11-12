@@ -108,7 +108,7 @@
 | 地缘矩阵 / 国产化率 | `tools/specialized/geo_policy_screen.py` |
 | 宏观三表 | `tools/specialized/macro_calibrator.py` |
 | 在研项目扫描 | `tools/specialized/in_research_scan.py` |
-| 年报抽取 / PDF 提取 | `tools/common/annual_report_parser.py`、`pdf_extract.py` |
+| 年报抽取 / PDF 提取 | `tools/common/annual_report_parser.py`、`pdf_extract.py`（`markdown --bundle --emit-json --out-dir reports/pdf`，先 `--cache-status` 预检） |
 | 汇率 | `tools/common/fx_rate.py` |
 | 报告审核 | `tools/common/report_audit.py` |
 | 网络搜索 | `anysearch.py`、`doubao_search.py`、`exa_search.py`、`tavily_search.py`、`web_search.py` |

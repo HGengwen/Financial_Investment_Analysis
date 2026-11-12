@@ -43,15 +43,18 @@ Usage:
 """
 
 import argparse
+import hashlib
 import io
 import json
 import os
 import re
 import sys
 import time
+from contextlib import contextmanager
 from datetime import datetime, date
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Iterator, List, Optional
+from urllib.parse import unquote, urlparse
 
 # 注入项目根目录到 sys.path，使 `from tools.common import em_gate` 在 CLI 直接运行时可用
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -88,6 +91,139 @@ def _install_em_gate() -> None:
         _em_gate.install()
     except Exception as exc:  # noqa: BLE001  闸门故障不得导致取数不可用
         print(f"[warn] em_gate.install() 失败，已跳过东财闸门: {exc}", file=sys.stderr)
+
+
+# ---------------------------------------------------------------------------
+# 财报 PDF 下载层：原始文件名 + sha256 索引 + 原子落盘（方案 §5 / §3.3）
+# ---------------------------------------------------------------------------
+def _pdf_source_root() -> Path:
+    """返回财报 PDF 原始文件根目录（``reports/pdf/source/a_share``）。
+
+    可用环境变量 ``PDF_DOWNLOAD_ROOT`` 覆盖，便于测试隔离。
+
+    Returns:
+        原始文件根目录。
+    """
+    override = os.environ.get("PDF_DOWNLOAD_ROOT")
+    root = Path(override) if override else _PROJECT_ROOT / "reports" / "pdf" / "source" / "a_share"
+    return root if root.is_absolute() else (_PROJECT_ROOT / root).resolve()
+
+
+def _download_index_path() -> Path:
+    """返回下载索引文件路径（``data/pdf/download_index.json``）。
+
+    可用环境变量 ``PDF_DOWNLOAD_INDEX`` 覆盖，便于测试隔离。
+
+    Returns:
+        索引文件路径。
+    """
+    override = os.environ.get("PDF_DOWNLOAD_INDEX")
+    path = Path(override) if override else _PROJECT_ROOT / "data" / "pdf" / "download_index.json"
+    return path if path.is_absolute() else (_PROJECT_ROOT / path).resolve()
+
+
+def _sha256_of_file(path: Path, chunk_size: int = 1 << 20) -> str:
+    """计算文件 SHA256.
+
+    Args:
+        path: 文件路径。
+        chunk_size: 分块大小（字节）。
+
+    Returns:
+        64 位十六进制摘要。
+    """
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(chunk_size), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _load_download_index() -> Dict[str, Dict]:
+    """读取下载索引，损坏或缺失时返回空字典.
+
+    Returns:
+        ``{业务键: 记录}``。
+    """
+    path = _download_index_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_download_index(index: Dict[str, Dict]) -> None:
+    """原子写下载索引（``.tmp`` → ``os.replace``）.
+
+    Args:
+        index: 索引字典。
+    """
+    path = _download_index_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def resolve_download_filename(url: str) -> str:
+    """从下载 URL 解析原始文件名（不改写、不加前后缀）.
+
+    仅做：取路径最后一段 → percent-decode → 去掉 query/fragment（解析时已丢弃）
+    → 缺扩展名补 ``.pdf``；解码后出现的路径分隔符替换为下划线以防目录穿越。
+
+    Args:
+        url: 下载链接。
+
+    Returns:
+        原始文件名。
+    """
+    path = urlparse(url).path
+    name = unquote(path.rstrip("/").rsplit("/", 1)[-1]).strip()
+    name = name.replace("/", "_").replace("\\", "_")
+    if not name:
+        return "report.pdf"
+    if not Path(name).suffix:
+        name += ".pdf"
+    return name
+
+
+@contextmanager
+def _download_lock(key: str, timeout: float = 60.0) -> Iterator[Path]:
+    """按业务键获取跨进程下载锁（``O_CREAT|O_EXCL``）.
+
+    Args:
+        key: 锁键（如 ``pdf_download_601899_2025_annual``）。
+        timeout: 最长等待秒数。
+
+    Yields:
+        锁文件路径。
+
+    Raises:
+        TimeoutError: 超时未取得锁。
+    """
+    lock_dir = _PROJECT_ROOT / "data" / ".locks"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    path = lock_dir / f"{key}.lock"
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        try:
+            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"等待下载锁超时（{timeout:.0f}s）：{key}")
+            time.sleep(0.2)
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(f"{os.getpid()} {time.time():.3f}\n")
+        break
+    try:
+        yield path
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
 
 class CustomJSONEncoder(json.JSONEncoder):
@@ -543,9 +679,8 @@ class StockEquityData:
     def _get_min_full_report_size_kb(self, report_type: str) -> int:
         """获取指定报告类型"完整版"的最小文件大小阈值（单位：KB）.
 
-        用于两处过滤：
-        1. 搜索阶段：排除 adjunctSize 过小的摘要版/提示性公告
-        2. 下载阶段：判断已缓存文件是否为完整版
+        用于搜索阶段过滤：排除 adjunctSize 过小的摘要版/提示性公告（下载阶段已改为
+        sha256 索引命中，不再用体积阈值判断缓存是否可用）。
 
         阈值依据（2026-08-17 实测，紫金矿业 601899，adjunctSize 单位 = KB）：
         - 年报完整版 15410~78054 KB，摘要版 309~784 KB
@@ -805,108 +940,176 @@ class StockEquityData:
         return None
 
     def download_report(self, save_dir: Optional[str] = None,
-                       report_type: str = 'annual') -> Optional[str]:
-        """下载最新财报PDF文件.
+                       report_type: str = 'annual', *,
+                       force: bool = False) -> Optional[str]:
+        """下载最新财报PDF文件（索引 + sha256 + 原子落盘）.
+
+        流程：查下载索引（路径存在且 sha256/size 一致即跳过）→ 取业务键下载锁
+        → 下载到 ``{原文件名}.part`` → 校验 PDF 魔数与 sha256 → ``os.replace``
+        → 更新 ``data/pdf/download_index.json``。
 
         Args:
-            save_dir: 保存目录，默认为当前目录下的 cninfo_reports 子目录
+            save_dir: 保存目录，默认 ``reports/pdf/source/a_share/``
             report_type: 报告类型 ('annual'-年报, 'semiannual'-半年报, 'quarterly'-季报)
+            force: 忽略索引强制重新下载
 
         Returns:
-            下载的PDF文件路径，失败返回None
+            下载的PDF文件绝对路径，失败返回None
         """
-        # 设置保存目录
-        if save_dir is None:
-            save_dir = "./cninfo_reports"
-        os.makedirs(save_dir, exist_ok=True)
+        root = Path(save_dir) if save_dir else _pdf_source_root()
+        root.mkdir(parents=True, exist_ok=True)
 
         # 查询最新财报
         report_info = self.get_latest_report_url(report_type)
         if not report_info:
             return None
 
-        # 构造文件名
-        year = report_info['year']
-        quarter = report_info.get('quarter', '')
+        year = report_info.get('year') or '未知'
+        index_key = f"{self.code}|{year}|{report_type}"
 
-        if report_type == 'annual':
-            report_name = '年报'
-        elif report_type == 'semiannual':
-            report_name = '半年报'
-        elif report_type == 'quarterly':
-            report_name = f'{quarter}季报' if quarter else '季报'
-        else:
-            report_name = '报告'
+        if not force:
+            cached = self._index_hit(index_key)
+            if cached:
+                return cached
 
-        # 文件名包含股票名称便于识别（清理非法字符；名称缺失时回退为仅股票代码）
-        sec_name = self._sanitize_filename(report_info.get('sec_name', '') or '')
-        if sec_name:
-            pdf_filename = f"{self.code}_{sec_name}_{year}{report_name}.pdf"
-        else:
-            pdf_filename = f"{self.code}_{year}{report_name}.pdf"
-        pdf_path = os.path.join(save_dir, pdf_filename)
+        filename = resolve_download_filename(report_info['url'])
+        lock_key = f"pdf_download_{self.code}_{year}_{report_type}"
+        with _download_lock(lock_key, 60.0):
+            # 等锁期间可能已被其它进程写完，二次查索引
+            if not force:
+                cached = self._index_hit(index_key)
+                if cached:
+                    return cached
 
-        # 检查是否已下载（需验证文件大小，避免摘要版/提示性公告被误认为完整版）
-        # 阈值按报告类型区分：年报/半年报完整版 > 1MB，季报完整版 > 100KB
-        min_full_size = self._get_min_full_report_size_kb(report_type) * 1024
-        if os.path.exists(pdf_path):
-            file_size = os.path.getsize(pdf_path)
-            if file_size >= min_full_size:
+            part_path: Optional[Path] = None
+            try:
+                headers = {
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36",
+                    "Referer": "https://www.cninfo.com.cn/new/disclosure"
+                }
+
+                resp = self._http_get_with_retry(report_info['url'], headers=headers, timeout=30)
+                content = resp.content
+
+                # 校验文件头：合法 PDF 以 %PDF 魔数开头，防止把 HTML 错误页/反爬页面写入 .pdf
+                if not content.startswith(b'%PDF'):
+                    raise ValueError(
+                        f"下载内容不是有效的 PDF 文件（Content-Type: "
+                        f"{resp.headers.get('Content-Type', '未知')}，文件头: {content[:16]!r}）"
+                    )
+
+                sha256 = hashlib.sha256(content).hexdigest()
+                target = self._resolve_collision_free_path(root, filename, sha256)
+                collision = target.name != filename
+
+                part_path = target.with_name(target.name + ".part")
+                with open(part_path, "wb") as handle:
+                    handle.write(content)
+                os.replace(part_path, target)
+
+                self._update_index(index_key, target, sha256, report_info, collision=collision)
                 self.api_results.append({
-                    'api_name': f'财报已存在({pdf_path}, {file_size/1024:.1f}KB)',
+                    'api_name': f'PDF下载({report_info["url"]})',
                     'status': '成功',
                     'rows': 1
                 })
-                return pdf_path
-            else:
-                # 文件过小，可能是摘要版，删除后重新下载
-                print(f"⚠️  检测到文件过小（{file_size/1024:.1f}KB < {min_full_size/1024:.0f}KB），可能是摘要版，将重新下载...")
-                os.remove(pdf_path)
 
-        # 下载PDF
-        try:
-            headers = {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36",
-                "Referer": "https://www.cninfo.com.cn/new/disclosure"
-            }
+                time.sleep(1.2)  # 避免频繁请求
+                return str(target)
 
-            resp = self._http_get_with_retry(report_info['url'], headers=headers, timeout=30)
+            except Exception as e:
+                # 下载失败时清理可能残留的 .part 半成品
+                if part_path is not None and part_path.exists():
+                    try:
+                        part_path.unlink()
+                    except OSError:
+                        pass
+                self.api_results.append({
+                    'api_name': f'PDF下载({report_info["url"]})',
+                    'status': '失败',
+                    'error': str(e)
+                })
+                return None
 
-            content = resp.content
+    def _index_hit(self, index_key: str) -> Optional[str]:
+        """按索引判断是否已下载且内容一致.
 
-            # 校验文件头：合法 PDF 以 %PDF 魔数开头，防止把 HTML 错误页/反爬页面写入 .pdf
-            if not content.startswith(b'%PDF'):
-                raise ValueError(
-                    f"下载内容不是有效的 PDF 文件（Content-Type: "
-                    f"{resp.headers.get('Content-Type', '未知')}，文件头: {content[:16]!r}）"
-                )
+        Args:
+            index_key: 业务键 ``{code}|{year}|{report_type}``。
 
-            with open(pdf_path, "wb") as f:
-                f.write(content)
-
-            # 记录成功
-            self.api_results.append({
-                'api_name': f'PDF下载({report_info["url"]})',
-                'status': '成功',
-                'rows': 1
-            })
-
-            time.sleep(1.2)  # 避免频繁请求
-            return pdf_path
-
-        except Exception as e:
-            # 下载失败时清理可能残留的残缺文件
-            if os.path.exists(pdf_path):
-                try:
-                    os.remove(pdf_path)
-                except OSError:
-                    pass
-            self.api_results.append({
-                'api_name': f'PDF下载({report_info["url"]})',
-                'status': '失败',
-                'error': str(e)
-            })
+        Returns:
+            命中时返回文件路径字符串，否则 ``None``。
+        """
+        entry = _load_download_index().get(index_key)
+        if not isinstance(entry, dict):
             return None
+        path = Path(str(entry.get("path") or ""))
+        expected = entry.get("sha256")
+        if not expected or not path.is_file():
+            return None
+        if path.stat().st_size != entry.get("size"):
+            return None
+        if _sha256_of_file(path) != expected:
+            return None
+        self.api_results.append({
+            'api_name': f'索引命中({path}, {path.stat().st_size / 1024:.1f}KB)',
+            'status': '成功',
+            'rows': 1
+        })
+        return str(path)
+
+    @staticmethod
+    def _resolve_collision_free_path(root: Path, filename: str, sha256: str) -> Path:
+        """处理同名冲突：basename 相同但内容不同时追加 ``__{sha8}`` 后缀.
+
+        Args:
+            root: 目标目录。
+            filename: 原始文件名。
+            sha256: 新下载内容的摘要。
+
+        Returns:
+            最终落盘路径。
+        """
+        target = root / filename
+        if target.exists() and _sha256_of_file(target) != sha256:
+            target = root / f"{target.stem}__{sha256[:8]}{target.suffix}"
+        return target
+
+    def _update_index(self, index_key: str, target: Path, sha256: str,
+                      report_info: Dict, *, collision: bool = False) -> None:
+        """更新下载索引，旧版本标记为 ``superseded``（保留文件）.
+
+        Args:
+            index_key: 业务键。
+            target: 最终文件路径。
+            sha256: 内容摘要。
+            report_info: 巨潮公告信息。
+            collision: 是否发生同名冲突（basename 相同、内容不同）。
+        """
+        index = _load_download_index()
+        entry = index.get(index_key) if isinstance(index.get(index_key), dict) else {}
+        superseded = list(entry.get("superseded") or [])
+        if entry.get("path") and entry["path"] != str(target):
+            superseded.append({
+                "path": entry["path"],
+                "sha256": entry.get("sha256"),
+                "status": "superseded",
+            })
+        index[index_key] = {
+            "path": str(target),
+            "size": target.stat().st_size,
+            "sha256": sha256,
+            "source_url": report_info.get("url"),
+            "announcement_title": report_info.get("title"),
+            "downloaded_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "status": "active",
+            "superseded": superseded,
+            "collision": bool(collision),
+        }
+        try:
+            _save_download_index(index)
+        except OSError as exc:  # 索引只是加速表，写失败不影响已落盘文件
+            print(f"[warn] 下载索引写入失败：{exc}", file=sys.stderr)
 
 
 class CnInfoReportDownloader:
@@ -919,29 +1122,31 @@ class CnInfoReportDownloader:
         save_dir: 报告保存目录
     """
 
-    def __init__(self, code: str, save_dir: str = "./cninfo_reports"):
+    def __init__(self, code: str, save_dir: Optional[str] = None):
         """初始化财报下载器.
 
         Args:
             code: 6位股票代码
-            save_dir: 报告保存目录
+            save_dir: 报告保存目录，默认 ``reports/pdf/source/a_share/``
         """
         self.code = code.strip()
-        self.save_dir = save_dir
-        os.makedirs(save_dir, exist_ok=True)
+        self.save_dir = save_dir or str(_pdf_source_root())
+        os.makedirs(self.save_dir, exist_ok=True)
         self.api_results: List[Dict] = []
 
-    def download_latest_report(self, report_type: str = 'annual') -> Optional[str]:
+    def download_latest_report(self, report_type: str = 'annual', *,
+                               force: bool = False) -> Optional[str]:
         """下载最新财报PDF.
 
         Args:
             report_type: 报告类型 ('annual'-年报, 'semiannual'-半年报, 'quarterly'-季报)
+            force: 忽略下载索引强制重新下载
 
         Returns:
             下载的PDF文件路径，失败返回None
         """
         equity = StockEquityData(self.code)
-        pdf_path = equity.download_report(self.save_dir, report_type)
+        pdf_path = equity.download_report(self.save_dir, report_type, force=force)
         self.api_results = equity.api_results
         return pdf_path
 
@@ -1080,8 +1285,10 @@ def main():
     parser.add_argument('--report-type', default='annual',
                         choices=['annual', 'semiannual', 'quarterly'],
                         help='报告类型：annual-年报, semiannual-半年报, quarterly-季报')
-    parser.add_argument('--report-dir', default='./cninfo_reports',
-                        help='财报保存目录（默认：./cninfo_reports）')
+    parser.add_argument('--report-dir', default=None,
+                        help='财报保存目录（默认：reports/pdf/source/a_share/）')
+    parser.add_argument('--force-download', action='store_true',
+                        help='忽略下载索引强制重新下载')
     parser.add_argument('--dividend', action='store_true',
                         help='获取分红送配历史（连续分红年数、近3年平均股利支付率、最新股息率）')
 
@@ -1112,7 +1319,8 @@ def main():
             print(f"{'=' * 80}")
 
             downloader = CnInfoReportDownloader(args.code, args.report_dir)
-            pdf_path = downloader.download_latest_report(args.report_type)
+            pdf_path = downloader.download_latest_report(
+                args.report_type, force=args.force_download)
 
             if pdf_path:
                 print(f"\n✅ {report_type_name}下载成功：{pdf_path}")

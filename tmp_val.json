@@ -1,0 +1,165 @@
+{
+ "603259": {
+  "code": "603259",
+  "name": "药明康德",
+  "pe_last": [
+   "2026-11-11",
+   17.05
+  ],
+  "pe_n": 913,
+  "pb_last": [
+   "2026-11-11",
+   4.66
+  ],
+  "mv_last": [
+   "2026-11-11",
+   4512.9
+  ],
+  "hist_err": "ConnectionError(ProtocolError('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')))"
+ },
+ "300759": {
+  "code": "300759",
+  "name": "康龙化成",
+  "pe_last": [
+   "2026-11-11",
+   45.88
+  ],
+  "pe_n": 913,
+  "pb_last": [
+   "2026-11-11",
+   4.83
+  ],
+  "mv_last": [
+   "2026-11-11",
+   812.08
+  ],
+  "hist_err": "ConnectionError(ProtocolError('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')))"
+ },
+ "300347": {
+  "code": "300347",
+  "name": "泰格医药",
+  "pe_last": [
+   "2026-11-11",
+   -104.96
+  ],
+  "pe_n": 913,
+  "pb_last": [
+   "2026-11-11",
+   2.16
+  ],
+  "mv_last": [
+   "2026-11-11",
+   424.66
+  ],
+  "hist_err": "ConnectionError(ProtocolError('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')))"
+ },
+ "002821": {
+  "code": "002821",
+  "name": "凯莱英",
+  "pe_last": [
+   "2026-11-11",
+   46.54
+  ],
+  "pe_n": 913,
+  "pb_last": [
+   "2026-11-11",
+   3.1
+  ],
+  "mv_last": [
+   "2026-11-11",
+   551.25
+  ],
+  "hist_err": "ConnectionError(ProtocolError('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')))"
+ },
+ "300363": {
+  "code": "300363",
+  "name": "博腾股份",
+  "pe_last": [
+   "2026-11-11",
+   -129.84
+  ],
+  "pe_n": 913,
+  "pb_last": [
+   "2026-11-11",
+   2.46
+  ],
+  "mv_last": [
+   "2026-11-11",
+   124.29
+  ],
+  "hist_err": "ConnectionError(ProtocolError('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')))"
+ },
+ "603456": {
+  "code": "603456",
+  "name": "九洲药业",
+  "pe_last": [
+   "2026-11-11",
+   24.28
+  ],
+  "pe_n": 913,
+  "pb_last": [
+   "2026-11-11",
+   1.63
+  ],
+  "mv_last": [
+   "2026-11-11",
+   145.52
+  ],
+  "hist_err": "ConnectionError(ProtocolError('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')))"
+ },
+ "688131": {
+  "code": "688131",
+  "name": "皓元医药",
+  "pe_last": [
+   "2026-11-11",
+   65.21
+  ],
+  "pe_n": 913,
+  "pb_last": [
+   "2026-11-11",
+   6.09
+  ],
+  "mv_last": [
+   "2026-11-11",
+   203.43
+  ],
+  "hist_err": "ConnectionError(ProtocolError('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')))"
+ },
+ "02269": {
+  "code": "02269",
+  "name": "药明生物",
+  "pe_last": [
+   "2026-11-11",
+   34.9
+  ],
+  "pe_n": 913,
+  "mv_last": [
+   "2026-11-11",
+   2012.5
+  ],
+  "hist_err": "ConnectionError(ProtocolError('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')))",
+  "hk_ind": {
+   "基本每股收益(元)": 0.6,
+   "每股净资产(元)": 11.601811633295,
+   "法定股本(股)": "6000000000",
+   "每手股": "500",
+   "每股股息TTM(港元)": null,
+   "派息比率(%)": null,
+   "已发行股本(股)": "4117231853",
+   "已发行股本-H股(股)": "4117231853",
+   "每股经营现金流(元)": 1.034705287595,
+   "股息率TTM(%)": null,
+   "总市值(港元)": 201250292974.64,
+   "港股市值(港元)": 201250292974.64,
+   "营业总收入": "11787238000",
+   "营业总收入滚动环比增长(%)": 8.416798921414,
+   "销售净利率(%)": 24.7403929572,
+   "净利润": "2439813000",
+   "净利润滚动环比增长(%)": 2.048491721137,
+   "股东权益回报率(%)": 5.119252098837,
+   "市盈率": 35.442552269298,
+   "市净率": 3.636245706392,
+   "总资产回报率(%)": 3.780899278491
+  }
+ }
+}

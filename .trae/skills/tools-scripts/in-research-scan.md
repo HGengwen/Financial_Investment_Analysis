@@ -203,7 +203,7 @@ result = scan(
     "中芯国际",
     channels=["patent", "gov", "bidding"],
     official_site="smics.com",
-    annual_report_path="reports/002709_2025年报.md",
+    annual_report_path="reports/{原文件名}.md",
 )
 
 # 仅构建查询配方（不执行搜索）

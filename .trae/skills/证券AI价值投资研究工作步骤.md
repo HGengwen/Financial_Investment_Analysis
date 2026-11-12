@@ -693,7 +693,7 @@
 python tools/a_share/stock_equity.py --code 601899 --download-report --report-type annual
 
 # 用 Poppler 工具集提取内容
-pdftotext -layout cninfo_reports/601899_2025年报.pdf 601899_2025年报.txt
+pdftotext -layout reports/pdf/source/a_share/{原文件名}.pdf {原文件名}.txt
 ```
 
 **希望达到的目的**：

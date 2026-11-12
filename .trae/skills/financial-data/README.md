@@ -213,16 +213,17 @@ python tools/a_share/stock_equity.py --code 601899 --download-report --report-ty
 python tools/a_share/stock_equity.py --code 601899 --download-report --report-type quarterly    # 季报
 ```
 
-下载的PDF保存于 `cninfo_reports/` 目录，命名格式：`{股票代码}_{年份}年报.pdf`。提取文字与表格**首选** `pdf_extract.py`（支持自动乱码检测 + OCR 回退），返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler 工具集：
+下载的PDF保存于 `reports/pdf/source/a_share/` 目录，文件名为下载源原名（如 `1212345678.pdf`），同名不同内容追加 `__{sha8}` 后缀。提取文字与表格**首选** `pdf_extract.py`（云端 VLM 为主，本地降级，无 OCR），返回失败（退出码非0 / success=false / 扫描件）时才回退 Poppler 工具集：
 
 | 工具 | 功能 | 命令示例 |
 |------|------|---------|
-| `pdf_extract.py` | PDF文字与表格提取（首选） | `python tools/common/pdf_extract.py markdown 601899_2025年报.pdf --save-md` |
-| `pdftotext` | 将PDF转换为纯文本（回退） | `pdftotext -layout 601899_2025年报.pdf output.txt` |
-| `pdfinfo` | 获取PDF文档信息（回退） | `pdfinfo 601899_2025年报.pdf` |
-| `pdftoppm` | 将PDF页面渲染为图像（回退） | `pdftoppm -png -r 300 601899_2025年报.pdf output/page` |
+| `pdf_extract.py` | PDF文字与表格提取（首选） | `python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/{原文件名}.pdf --bundle --emit-json --out-dir reports/pdf` |
+| `pdftotext` | 将PDF转换为纯文本（回退） | `pdftotext -layout {原文件名}.pdf output.txt` |
+| `pdfinfo` | 获取PDF文档信息（回退） | `pdfinfo {原文件名}.pdf` |
+| `pdftoppm` | 将PDF页面渲染为图像（回退） | `pdftoppm -png -r 300 {原文件名}.pdf output/page` |
 
 **关键提示**：
+- **缓存优先**：提取前先跑 `--cache-status`，`cache.hit=true` 时直接读取 `cache.target_dir`，产物路径一律以 JSON 返回为准，确需重跑加 `--force`
 - 首选 `pdf_extract.py` 提取文字与表格；返回失败时才回退 Poppler 工具集（详见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)）
 - 扫描版PDF无法用 `pdftotext` 提取文本，须用 `pdftoppm` 渲染为图像后人工核对
 - 从PDF提取的数据必须与其他来源交叉验证

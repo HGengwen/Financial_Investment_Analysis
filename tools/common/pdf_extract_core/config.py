@@ -15,6 +15,7 @@ from pathlib import Path
 # 仓库根目录：本文件位于 tools/common/pdf_extract_core/config.py
 REPO_ROOT: Path = Path(__file__).resolve().parents[3]
 DEFAULT_OUTPUT_DIR: Path = REPO_ROOT / "reports" / "pdf"
+DEFAULT_CACHE_ROOT: Path = REPO_ROOT / "data" / "pdf"
 
 # 解析档位到官方 model_version 的映射（与参考实现一致）
 TIER_MODEL_VERSION: dict[str, str] = {
@@ -106,6 +107,10 @@ class Settings:
         retry_backoff_factor: 指数退避因子。
         retry_jitter: 退避抖动比例，``0.2`` 表示 ±20%。
         retry_status_codes: 可重试的 HTTP 状态码集合。
+        cache_enabled: 是否启用提取缓存（默认开启）。
+        cache_ttl_days: 缓存按时间失效天数，``0`` 表示只按内容与参数校验。
+        lock_timeout: 同指纹提取锁最长等待秒数。
+        cache_root: 全局索引根目录，默认 ``data/pdf``。
     """
 
     engine: str = "auto"
@@ -133,6 +138,10 @@ class Settings:
     retry_backoff_factor: float = 2.0
     retry_jitter: float = 0.2
     retry_status_codes: tuple[int, ...] = (408, 425, 429, 500, 502, 503, 504)
+    cache_enabled: bool = True
+    cache_ttl_days: int = 0
+    lock_timeout: int = 900
+    cache_root: Path = DEFAULT_CACHE_ROOT
 
     @property
     def api_key_configured(self) -> bool:
@@ -195,6 +204,9 @@ def load_settings() -> Settings:
     output_dir = Path(_env_str("PDF_EXTRACT_OUTPUT_DIR", str(DEFAULT_OUTPUT_DIR)))
     if not output_dir.is_absolute():
         output_dir = (REPO_ROOT / output_dir).resolve()
+    cache_root = Path(_env_str("PDF_EXTRACT_CACHE_ROOT", str(DEFAULT_CACHE_ROOT)))
+    if not cache_root.is_absolute():
+        cache_root = (REPO_ROOT / cache_root).resolve()
 
     return Settings(
         engine=_env_str("PDF_EXTRACT_ENGINE", "auto").lower(),
@@ -224,4 +236,8 @@ def load_settings() -> Settings:
         retry_status_codes=_env_int_tuple(
             "PDF_EXTRACT_RETRY_STATUS_CODES", (408, 425, 429, 500, 502, 503, 504)
         ),
+        cache_enabled=_env_bool("PDF_EXTRACT_CACHE_ENABLED", True),
+        cache_ttl_days=max(0, _env_int("PDF_EXTRACT_CACHE_TTL_DAYS", 0)),
+        lock_timeout=max(0, _env_int("PDF_EXTRACT_LOCK_TIMEOUT", 900)),
+        cache_root=cache_root,
     )

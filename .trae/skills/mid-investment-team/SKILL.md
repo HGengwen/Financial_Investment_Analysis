@@ -112,21 +112,23 @@ python tools/a_share/stock_equity.py --code {股票代码} --download-report --r
 python tools/a_share/stock_equity.py --code {股票代码} --download-report --report-type quarterly
 ```
 
-下载的 PDF 文件保存在 `cninfo_reports/` 目录。可使用 `--report-dir` 参数指定其他保存目录。
+下载的 PDF 文件保存在 `reports/pdf/source/a_share/` 目录。可使用 `--report-dir` 参数指定其他保存目录。
 
 **流程检查点**：确认 PDF 文件下载成功后，方可启动后续的 4 个研究 Agent。
 
 **PDF 文档阅读工具**（首选 `pdf_extract.py`：云端 MinerU VLM 为主，本地 PyMuPDF 降级，无 OCR）：
 
+> **缓存优先**：提取前先执行 `--cache-status`；`cache.hit=true` 且页范围一致时直接读取 `cache.target_dir`，禁止重复调用云端引擎。产物路径一律以 JSON 返回为准，不得按 `{stem}` 手工拼接。确需重跑须使用 `--force` 并在报告中注明。
+
 ```bash
 # 分类检测 PDF 类型
-python tools/common/pdf_extract.py detect cninfo_reports/{股票代码}_{年份}年报.pdf
+python tools/common/pdf_extract.py detect reports/pdf/source/a_share/{原文件名}.pdf
 
 # 提取含财务附表的 Markdown 并写盘
-python tools/common/pdf_extract.py markdown cninfo_reports/{股票代码}_{年份}年报.pdf --save-md --out-dir reports/pdf
+python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/{原文件名}.pdf --bundle --emit-json --out-dir reports/pdf
 
 # 指定页码提取（先定位目录/关键章节）
-python tools/common/pdf_extract.py text cninfo_reports/{股票代码}_{年份}年报.pdf --pages 0-10
+python tools/common/pdf_extract.py text reports/pdf/source/a_share/{原文件名}.pdf --pages 0-10
 ```
 
 **注意事项**：

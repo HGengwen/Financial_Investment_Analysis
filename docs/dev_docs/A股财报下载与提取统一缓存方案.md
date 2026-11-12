@@ -1,6 +1,6 @@
 # A股财报下载与提取统一缓存方案（report_hub）
 
-> **已废弃（2026-11-11）**：`report_hub.py` 未落地并已退场，本文仅作存档；现行流程见《[PDF提取模块重构方案-云端VLM与本地降级](PDF提取模块重构方案-云端VLM与本地降级.md)》§10.9。
+> **已废弃（2026-11-11）**：`report_hub.py` 未落地并已退场，本文仅作存档；下载与提取流程见《[PDF提取模块重构方案-云端VLM与本地降级](PDF提取模块重构方案-云端VLM与本地降级.md)》§10.9，缓存由《[PDF下载与提取统一缓存管理方案](PDF下载与提取统一缓存管理方案.md)》接管（2026-11-12 落地）。
 
 > 状态：待确认（2026-08-15）
 > 新增文件：`tools/common/report_hub.py`（统一入口）、`tests/common/test_report_hub.py`、`.trae/skills/tools-scripts/report-hub.md`

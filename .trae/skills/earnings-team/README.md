@@ -175,7 +175,7 @@ reports/{公司名}/
 | 下载季报 | `python tools/a_share/stock_equity.py --code 601899 --download-report --report-type quarterly` |
 | 股权结构数据 | `python tools/a_share/stock_equity.py --code 601899` |
 
-**文件保存位置**：默认目录 `./cninfo_reports/`，命名格式：`{股票代码}_{年份}{报告类型}.pdf`
+**文件保存位置**：默认目录 `reports/pdf/source/a_share/`，文件名为下载源原名（如 `1212345678.pdf`），同名不同内容追加 `__{sha8}` 后缀
 
 **流程检查点**：确认PDF文件下载成功后，方可启动4个研究Agent。
 
@@ -185,10 +185,12 @@ reports/{公司名}/
 
 | 工具 | 功能 | 命令示例 |
 |------|------|---------|
-| `pdf_extract.py` | PDF文字与表格提取（首选） | `python tools/common/pdf_extract.py markdown cninfo_reports/002465_2025年报.pdf --save-md` |
-| `pdftotext` | 将PDF转换为文本格式（回退） | `pdftotext cninfo_reports/002465_2025年报.pdf cninfo_reports/002465_2025年报.txt` |
-| `pdfinfo` | 查看PDF文件信息（回退） | `pdfinfo cninfo_reports/002465_2025年报.pdf` |
-| `pdftoppm` | 将PDF转换为图像（回退，用于扫描版PDF） | `pdftoppm -png cninfo_reports/002465_2025年报.pdf cninfo_reports/002465_2025年报` |
+| `pdf_extract.py` | PDF文字与表格提取（首选） | `python tools/common/pdf_extract.py markdown reports/pdf/source/a_share/{原文件名}.pdf --bundle --emit-json --out-dir reports/pdf` |
+| `pdftotext` | 将PDF转换为文本格式（回退） | `pdftotext reports/pdf/source/a_share/{原文件名}.pdf reports/pdf/source/a_share/{原文件名}.txt` |
+| `pdfinfo` | 查看PDF文件信息（回退） | `pdfinfo reports/pdf/source/a_share/{原文件名}.pdf` |
+| `pdftoppm` | 将PDF转换为图像（回退，用于扫描版PDF） | `pdftoppm -png reports/pdf/source/a_share/{原文件名}.pdf reports/pdf/source/a_share/{原文件名}` |
+
+**缓存优先**：提取前先跑 `--cache-status`，`cache.hit=true` 时直接读取 `cache.target_dir`，禁止重复调用云端引擎；产物路径一律以 JSON 返回为准，确需重跑加 `--force`。
 
 详见 [PDF文档内容提取技能](../tools-scripts/pdf-extraction.md)。
 

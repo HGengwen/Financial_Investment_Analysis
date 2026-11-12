@@ -1,7 +1,7 @@
 # PDF 下载与提取统一缓存管理方案
 
 > 对象：`tools/a_share/stock_equity.py`（下载层）、`tools/common/pdf_extract.py` + `tools/common/pdf_extract_core/`（提取层）、`.trae/skills/`（使用层）
-> 状态：**v8 · 设计已确认**（待开发批准）
+> 状态：**v8 · 已实施完成**（2026-11-12 完成 P0~P4，执行记录见 §11.9）
 > 撰写日期：2026-11-11
 > 当前版本：v8（版本号规则、修订记录与变更控制见 §0）
 > 前置方案：[PDF提取模块重构方案-云端VLM与本地降级.md](./PDF提取模块重构方案-云端VLM与本地降级.md)（v8，已完成）
@@ -30,6 +30,7 @@
 | v6 | 2026-11-11 | 已取代 | 源 PDF 保留原链接文件名；业务键改由索引维护，产物目录 stem 仍用业务键 | 不变 | 不变 |
 | v7 | 2026-11-11 | 已取代 | 按统一布局复查清单：补 4 个遗漏文件（两个测试、`.gitignore`、旧方案文档）、3 处行数修正、归档文件列入不改动、补 `reports/{公司名}/` 存量 PDF 处理 | 不变 | 不变 |
 | v8 | 2026-11-11 | **设计已确认** | 落实 §12 六项结论：默认开缓存、TTL=0、放弃兼容、不执行清理、不记配额估算、接受索引反查 | 不变 | 不变 |
+| v8-实施 | 2026-11-12 | **已完成** | 状态回填：P0~P4 全部落地并通过测试，执行记录与 3 项偏差见 §11.9；设计未变更 | 不变 | 不变 |
 
 ### 0.3 状态流转
 
@@ -535,7 +536,7 @@ PDF_EXTRACT_LOCK_TIMEOUT=900        # 云端全量 471.6 s，留足余量
 | 14 | 17 个 `SKILL.md`（见 11.6） | 修改 | P3 | 每文件 +3 行 |
 | 15 | `docs/A股工具使用指南.md` | 修改 | P3 | +30 行（9 处旧路径 + 2 处 `--report-dir` 示例 + 命名规则） |
 | 16 | `CLAUDE.md` | 修改 | P3 | +3 行（目录结构补 `reports/pdf/source/`、缓存说明补下载索引） |
-| 17 | 20 个 `README.md`（见 11.6） | 可选同步 | P3 第二批 | 每处 +1 参数 |
+| 17 | 20 个 `README.md`（见 11.6） | 可选同步（已完成） | P3 第二批 | 每处 +1 参数 + 缓存优先说明 |
 | 18 | `docs/dev_docs/PDF提取模块重构方案-云端VLM与本地降级.md` | 修改 | P3 | +20 行（§10.9 下载/提取流程改新路径 + 新增 §14.8） |
 | 19 | 本文档（状态行回填） | 修改 | 每阶段末 | 1 行 |
 | 20 | `tests/a_share/test_stock_equity.py` | 修改 | P2/P4 | +40 行（默认目录改 `reports/pdf/source/a_share`、原文件名断言、索引命中、`--force-download`） |
@@ -695,8 +696,34 @@ PDF_EXTRACT_LOCK_TIMEOUT=900
 | **P0** | fingerprint + meta + 命中判定 + 两种产物形态 + `--force` / `--cache-status` | 1、2、3、4、5 | **中**：默认启用缓存改变"重跑即刷新"直觉，需同步 P3 文档给出 `--force` 说明 |
 | **P1** | 并发锁、`--cache-only` 退出码 3、全局索引 | 1、2、4 | 低 |
 | **P2** | 下载层 sha256 + 原子写 + 下载索引 + 原文件名 + `--force-download` + `.gitignore` | 6、20、22 | 低（删除原体积判断兜底） |
-| **P3** | 工具文档、17 个 SKILL.md 命令与约束、22 个旧路径替换、20 个 README（可选） | 11~18、23 | 低（文档为主） |
+| **P3** | 工具文档、17 个 SKILL.md 命令与约束、22 个旧路径替换、20 个 README（已完成） | 11~18、23 | 低（文档为主） |
 | **P4** | 单元/集成测试、全量验收、`.env` 同步 | 7、8、9、10、19、20、21 | 低 |
+
+### 11.9 执行记录（2026-11-12）
+
+| 阶段 | 状态 | 落地内容 |
+|---|---|---|
+| P0 | 完成 | 新建 `tools/common/pdf_extract_core/cache.py`（指纹、meta、命中判定、目标目录、锁、索引）；`config.py` 增 `DEFAULT_CACHE_ROOT` 与 4 个 Settings 字段；`exporters.py` 原子写 + `extract_meta.json` + 索引回填；`pdf_extract.py` 接入 `CacheProbe` / `_cached_command` |
+| P1 | 完成 | `data/.locks/pdf_extract_{fingerprint}.lock` 互斥与陈旧回收；`data/pdf/extract_index.json` 全局索引；`--cache-only` 未命中退出码 3；`CacheLocked` 退出码 1 |
+| P2 | 完成 | `stock_equity.py` 下载层：原文件名、sha256 索引（`data/pdf/download_index.json`）、`{name}.pdf.part` 原子替换、同名冲突 `__{sha8}`、`--force-download`、默认目录 `reports/pdf/source/a_share/`；`.gitignore` 由 `cninfo_reports/` 改为 `reports/pdf/source/` |
+| P3 | 完成 | `pdf-extraction.md` 重写缓存章节；30+ 技能文档路径与命令行改写 + 「缓存优先」硬约束；`docs/A股工具使用指南.md` §一/§五/§十七/场景8；`CLAUDE.md` 工作规范新增缓存条款；旧方案文档加取代批注；重构方案 §10.9 订正 + §14.9 实施记录 |
+| P3-补充 | 完成 | 第 17 项（20 个 `README.md` 同步）：`pdf_extract.py extract` 全部改为 `markdown --bundle --emit-json --out-dir reports/pdf`（`earnings-review` 7 处；`earnings-team` / `financial-data` / `mid-earnings-review` / `mid-earnings-team` 各补 `--out-dir`；`garp-earnings-review` 子命令清单改为 `markdown` 首选），其余 13 个纯提及型 README 补标准命令与「缓存优先」（`--cache-status` 预检、`cache.target_dir` 取路径） |
+| P4 | 完成 | 新建 `tests/common/test_pdf_cache.py`（17 例）；`test_pdf_extract.py` 增 5 例；`test_pdf_extract_integration.py` 增 5 例 + `isolate_cache` fixture；`test_stock_equity.py` 增下载层离线用例；`.env` / `.env.example` 新增 5 个配置项 |
+
+**验收结果**：`pytest tests/common/test_pdf_extract.py tests/common/test_pdf_cache.py` 全绿（72 + 17）；`pytest tests/common/test_pdf_extract_integration.py` 12 项全绿；`pytest tests/a_share/test_stock_equity.py -k download_layer` 通过。
+
+**CLI 端到端复核（2026-11-12）**：28 项行为断言全部通过——产物目录带指纹、`extract_meta.json` 十二字段、`extract_index` 记录、二次命中不调用引擎、`--cache-status` 只读（文件集合与 mtime 不变）、`--no-cache` 语义、`--pages`/`--page-range` 同指纹、抽样与全量并存、`--cache-only` 退出码 3、`--force` 刷新 meta、锁超时退出码 1、下载索引反查业务键、`all`/`extract`/`--save-md` 均走缓存。
+
+**README 同步校验（2026-11-12）**：20/20 文件按确定性写入范式更新（断言无 BOM、保持原行尾、写后回读一致）；全文残留检查 `pdf_extract.py extract` / `--save-md` / `cninfo_reports` 均 0 命中，11 条 `pdf_extract.py markdown` 命令全部带 `--out-dir reports/pdf`。
+
+**实施偏差**：
+
+1. 集成测试新增 `isolate_cache` fixture（§11.5 原表述为无需新增；实际不隔离 `extract_index.json` 与锁目录会跨用例串扰）。
+2. `extract_meta.json` 的 `result` 字段额外记录 `pdf_type`（`plan_chunks` 的分类结果），便于排查路由，不参与命中判定。
+3. `quality_report.md` 在非 bundle 模式下也写入指纹目录（§3.1 原仅描述 bundle），保证 artifacts 相对路径可解析。
+4. 重构方案新增章节编号用 §14.9 而非 §11.1 第 18 项写的 §14.8——原 §14.8 已被 v9 的 P8 云端重试占用。
+5. §4.3「源 PDF `sha256`/`size`/`mtime` 变化」以 `sha256` 为唯一权威：`size` 变化必然导致 `sha256` 变化，`mtime` 变化不代表内容变化（重下同内容会刷新 mtime，据此失效只会白白重跑云端），故 `source.size_bytes` / `source.mtime_ns` 仅作溯源记录、不参与命中判定。
+6. 下载锁 `data/.locks/pdf_download_*.lock` 未实现陈旧锁回收（§8 仅对提取锁提出该要求），进程异常退出后需手工删锁才能重试——登记为已知风险，未擅自扩大方案范围。
 
 ---
 
@@ -717,4 +744,4 @@ PDF_EXTRACT_LOCK_TIMEOUT=900
 
 ---
 
-> 本方案仅描述改造设计，**未修改任何代码**。经确认后再进入 P0 开发。
+> 本方案已于 2026-11-12 按 §11.8 完成 P0~P4 实施，代码、测试、文档同步落地（执行记录见 §11.9）。

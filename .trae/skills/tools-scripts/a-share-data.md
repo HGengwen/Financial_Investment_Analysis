@@ -124,8 +124,8 @@ python tools/a_share/stock_equity.py --code {代码} --dividend
 # 下载年报/半年报/季报（从巨潮资讯网）
 python tools/a_share/stock_equity.py --code {股票代码} --download-report
 
-# 下载的文件默认保存在 ./cninfo_reports/ 目录
-# 文件命名：{股票代码}_{年份}年报.pdf，如 601899_2025年报.pdf
+# 下载的文件默认保存在 reports/pdf/source/a_share/ 目录
+# 文件命名：{原文件名}.pdf，如 {原文件名}.pdf
 ```
 
 下载后的 PDF 提取流程详见 [PDF文档提取技能](./pdf-extraction.md)。
